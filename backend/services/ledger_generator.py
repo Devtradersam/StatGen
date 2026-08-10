@@ -1,0 +1,380 @@
+import random
+from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
+
+from services.price_engine import PriceEngine
+from scraper.prices import custom_category
+
+
+NAMES = {
+    "edo": (["OSAGIEDE", "OSARETIN", "OSAHON", "OMORUYI", "EHIGIE"], ["IYAMU", "OSAGIE", "OSARENREN", "EHINOMEN"]),
+    "yoruba": (["ADEWALE", "BOLANLE", "OLUWAFEMI", "YETUNDE", "KUNLE"], ["AKINWALE", "BALOGUN", "ADESANYA", "OGUNLEYE"]),
+    "igbo": (["CHIDINMA", "CHUKWUEMEKA", "IFEOMA", "OBINNA", "ADAEZE"], ["OKAFOR", "NWOSU", "EZE", "OKEKE"]),
+    "hausa": (["MUSA", "AISHA", "IBRAHIM", "FATIMA", "USMAN"], ["YUSUF", "GARBA", "BELLO", "ABUBAKAR"]),
+    "urhobo": (["EJIRO", "EFEMENA", "BLESSING", "UFUOMA", "OGHENE"], ["AKPORURU", "OTOBO", "UGBOMA", "ORUGBO"]),
+    "mixed": (["ADEWALE", "CHIDINMA", "EJIRO", "MUSA", "BOLANLE", "OBINNA"], ["OKAFOR", "BALOGUN", "AKPORURU", "YUSUF", "ADESANYA"]),
+}
+
+
+class LedgerGenerator:
+    def __init__(self, request, db_session=None):
+        self.request = request
+        self.random = random.Random(request.seed)
+        self.sequence = self.random.randint(10000, 30000)
+        self.price_engine = PriceEngine(db_session) if getattr(request, "use_scraped_prices", False) else None
+
+    def generate(self):
+        return self._generate_scheduled()
+
+    def _generate_scheduled(self):
+        """Generate the exact user-configured money-in and money-out schedule."""
+        rows = []
+        generated_rows = 0
+        for direction, rules in (("credit", self.request.inflow_rules), ("debit", self.request.outflow_rules)):
+            for rule in rules:
+                for transaction_date in self._scheduled_dates(rule):
+                    event_rows = self._event(transaction_date, direction, False, rule)
+                    rows.extend(event_rows)
+                    generated_rows += len(event_rows)
+
+        for rule in getattr(self.request, "price_rules", []):
+            direction = "credit" if rule.direction == "inflow" else "debit"
+            for transaction_date in self._price_rule_dates(rule):
+                event_rows = self._price_event(transaction_date, direction, rule)
+                rows.extend(event_rows)
+                generated_rows += len(event_rows)
+
+        if self.request.salary_enabled:
+            for salary_date in self._salary_dates():
+                event_rows = self._event(salary_date, "credit", True)
+                rows.extend(event_rows)
+                generated_rows += len(event_rows)
+
+        self._rebalance_automatic_rows(generated_rows)
+        for direction, row_budget in (("credit", self.request.inflow_count), ("debit", self.request.outflow_count)):
+            rule = self._automatic_rule(direction)
+            row_cost = self._event_row_count(direction, rule)
+            if row_budget % row_cost:
+                raise ValueError(
+                    f"Automatic {direction} rows must be a multiple of {row_cost} with the selected charges."
+                )
+            for transaction_date in self._automatic_dates(row_budget // row_cost):
+                rows.extend(self._event(transaction_date, direction, False, rule))
+
+        self._sort_rows(rows)
+        self._recalculate_balances(rows)
+        self._apply_ending_balance_targets(rows)
+        self._select_ending_balance_rows(rows)
+        summary = self._summary(rows)
+        summary["allocation"] = {
+            "scheduled_and_salary_rows": generated_rows,
+            "automatic_inflow_rows": self.request.inflow_count,
+            "automatic_outflow_rows": self.request.outflow_count,
+        }
+        return {"transactions": rows, "summary": summary}
+
+    def _rebalance_automatic_rows(self, generated_rows):
+        """Fit automatic entries to the exact requested row count.
+
+        A transfer can create extra SMS, stamp-duty, or transfer-charge rows.
+        Therefore an automatic allocation must be divisible by its transaction
+        row cost.  The browser estimates this, but the server is authoritative
+        (especially after price-item schedules are added), so it corrects a
+        small discrepancy to the closest valid inflow/outflow split.
+        """
+        remaining = self.request.total_rows - generated_rows
+        if remaining < 0:
+            raise ValueError(
+                f"The {generated_rows} scheduled and salary rows exceed the requested "
+                f"total of {self.request.total_rows}. Increase Total statement rows or remove entries."
+            )
+
+        inflow_cost = self._event_row_count("credit", self._automatic_rule("credit"))
+        outflow_cost = self._event_row_count("debit", self._automatic_rule("debit"))
+        candidates = [
+            (inflow_rows, remaining - inflow_rows)
+            for inflow_rows in range(0, remaining + 1, inflow_cost)
+            if (remaining - inflow_rows) % outflow_cost == 0
+        ]
+        if not candidates:
+            raise ValueError(
+                f"The {remaining} rows left after scheduled entries cannot be split using the current "
+                f"charge settings (inflow entries use {inflow_cost} rows; outflow entries use {outflow_cost}). "
+                "Change Total statement rows or a charge setting."
+            )
+
+        preferred = (self.request.inflow_count, self.request.outflow_count)
+        inflow_rows, outflow_rows = min(
+            candidates,
+            key=lambda candidate: (
+                abs(candidate[0] - preferred[0]) + abs(candidate[1] - preferred[1]),
+                abs(candidate[0] - preferred[0]),
+            ),
+        )
+        self.request.inflow_count = inflow_rows
+        self.request.outflow_count = outflow_rows
+
+    def _price_rule_dates(self, rule):
+        """Price rules apply throughout every calendar month in the statement."""
+        schedule = SimpleNamespace(months=list(range(1, 13)), occurrences_per_month=rule.occurrences_per_month)
+        return self._scheduled_dates(schedule)
+
+    def _price_event(self, transaction_date, direction, rule):
+        engine = self.price_engine or PriceEngine(None)
+        category = custom_category(rule.description)
+        if direction == "credit":
+            narration, amount = engine.get_sale_narration(category, self._name, rule.description)
+        else:
+            narration, amount = engine.get_restock_narration(category, rule.description)
+        generated_rule = SimpleNamespace(narration=narration, amount=amount)
+        return self._event(transaction_date, direction, False, generated_rule)
+
+    def _recalculate_balances(self, rows):
+        balance = self.request.opening_balance
+        for row in rows:
+            balance = round(balance + row["credit"] - row["debit"], 2)
+            row["running_balance"] = balance
+
+    def _apply_ending_balance_targets(self, rows):
+        """Make selected month-end and final balances real ledger balances.
+
+        The last primary entry in a selected period is adjusted by the exact
+        difference, including kobo.  Recalculating after every target keeps
+        following months and the final balance internally consistent.
+        """
+        targets = sorted(
+            getattr(self.request, "monthly_ending_balances", []),
+            key=lambda target: (target.year, target.month),
+        )
+        for target in targets:
+            month_indices = [
+                index for index, row in enumerate(rows)
+                if row["transaction_date"][:7] == f"{target.year:04d}-{target.month:02d}"
+            ]
+            primary_indices = [
+                index for index in month_indices
+                if rows[index].get("record_level") == "PRIMARY"
+            ]
+            if not primary_indices:
+                raise ValueError(f"There are no transactions in {target.year}-{target.month:02d} to set an ending balance.")
+            # Calculate against the actual final row, but apply the correction
+            # to the final primary transaction.  This keeps linked charge rows
+            # at their normal fee amounts.
+            index = primary_indices[-1]
+            final_balance = rows[month_indices[-1]]["running_balance"]
+            self._adjust_row_by_difference(rows[index], target.amount - final_balance)
+            rows[index]["is_ending_balance_target"] = True
+            self._recalculate_balances(rows)
+
+    @staticmethod
+    def _adjust_row_by_difference(row, difference):
+        difference = round(difference, 2)
+        if difference > 0:
+            row["credit"] = round(row["credit"] + difference, 2)
+        elif difference < 0:
+            row["debit"] = round(row["debit"] - difference, 2)
+
+    def _select_ending_balance_rows(self, rows):
+        show_inflows = getattr(self.request, "show_inflow_ending_balances", False)
+        show_outflows = getattr(self.request, "show_outflow_ending_balances", False)
+        inflow_balance = getattr(self.request, "inflow_ending_balance", None)
+        outflow_balance = getattr(self.request, "outflow_ending_balance", None)
+        for row in rows:
+            is_primary = row.get("record_level") == "PRIMARY"
+            row["ending_balance_value"] = row["running_balance"]
+            row["show_ending_balance"] = bool(
+                row.get("is_ending_balance_target")
+                or (is_primary and show_inflows and row["credit"] > 0)
+                or (is_primary and show_outflows and row["debit"] > 0)
+            )
+            if show_inflows and row["credit"] > 0 and inflow_balance is not None:
+                row["ending_balance_value"] = inflow_balance
+            elif show_outflows and row["debit"] > 0 and outflow_balance is not None:
+                row["ending_balance_value"] = outflow_balance
+
+    def _event(self, transaction_date, direction, is_salary, rule=None):
+        if is_salary:
+            description = getattr(self.request, "salary_description", "Salary").strip()
+            narration = "Salary" if description.lower() == "salary" else f"Salary - {description}"
+            amount = self._amount(500000, 900000)
+            prefix = "SAL"
+        else:
+            rule = rule or self.random.choice(self.request.inflow_rules if direction == "credit" else self.request.outflow_rules)
+            narration = rule.narration.replace("{name}", self._name())
+            amount = rule.amount if hasattr(rule, "amount") else self._amount(rule.minimum, rule.maximum)
+            prefix = "MCR" if direction == "credit" else "TRF"
+
+        primary = self._row(transaction_date, narration, prefix, amount if direction == "debit" else 0, amount if direction == "credit" else 0)
+        batch = [primary]
+        narration_key = narration.strip().lower()
+        is_ft_from = narration_key.startswith("ft from")
+        is_ft_to = narration_key.startswith("ft to")
+        is_ft_transfer = is_ft_from or is_ft_to
+
+        # Salary credits and named Ft-from transfers receive the standard
+        # stamp-duty and SMS lines when those options are enabled.
+        if self.request.stamp_duty_enabled and (is_salary or is_ft_from) and amount >= 10000:
+            batch.append(self._charge(transaction_date, primary["reference"], "Stamp Duty Charge", 50, "SDC", "SYSTEM"))
+        if self.request.sms_enabled and (is_salary or is_ft_transfer):
+            batch.append(self._charge(transaction_date, primary["reference"], f"Charges On SMS Alert For : {primary['reference']}", 5, "SMS", "SMS"))
+        if getattr(self.request, "transfer_charge_enabled", False) and is_ft_to:
+            batch.append(self._charge(transaction_date, primary["reference"], "Transfer Charge", 10, "TRC", "SYSTEM"))
+        return batch
+
+    def _automatic_rule(self, direction):
+        if self.price_engine:
+            categories = getattr(self.request, "price_categories", None) or ["building", "electrical", "market"]
+            category = self.random.choice(categories)
+            narration = self.price_engine.get_narration_in(category, self._name) if direction == "credit" else self.price_engine.get_narration_out(category, self._name)
+            return SimpleNamespace(narration=narration, amount=10_000 if direction == "credit" else 5_000)
+        return SimpleNamespace(
+            narration="Ft from {name}" if direction == "credit" else "Ft to {name}",
+            amount=10_000 if direction == "credit" else 5_000,
+        )
+
+    def _event_row_count(self, direction, rule):
+        narration = rule.narration.strip().lower()
+        amount = rule.amount
+        count = 1
+        if self.request.stamp_duty_enabled and narration.startswith("ft from") and amount >= 10_000:
+            count += 1
+        if self.request.sms_enabled and (narration.startswith("ft from") or narration.startswith("ft to")):
+            count += 1
+        if getattr(self.request, "transfer_charge_enabled", False) and narration.startswith("ft to"):
+            count += 1
+        return count
+
+    def _scheduled_dates(self, rule):
+        """Return evenly spaced business days for every selected calendar month."""
+        dates = []
+        year, month = self.request.start_date.year, self.request.start_date.month
+        while (year, month) <= (self.request.end_date.year, self.request.end_date.month):
+            if month in rule.months:
+                first = date(year, month, 1)
+                next_month = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+                last = next_month - timedelta(days=1)
+                start, end = max(first, self.request.start_date), min(last, self.request.end_date)
+                business_days = [start + timedelta(days=offset) for offset in range((end - start).days + 1) if (start + timedelta(days=offset)).weekday() < 5]
+                if business_days:
+                    for occurrence in range(rule.occurrences_per_month):
+                        index = ((occurrence + 1) * (len(business_days) + 1) // (rule.occurrences_per_month + 1)) - 1
+                        dates.append(business_days[max(0, index)])
+            month += 1
+            if month == 13:
+                year, month = year + 1, 1
+        return dates
+
+    @staticmethod
+    def _sort_rows(rows):
+        """Sort statement rows without separating a transaction from its charges.
+
+        Charges use ``previous_reference`` to point back to their primary
+        transaction.  Sorting all primaries before all linked rows (the former
+        behaviour) made SMS and stamp-duty lines appear much later in the day.
+        Instead, each linked row inherits its primary transaction's position
+        and is placed directly after it.
+        """
+        primaries = {
+            row["reference"]: row
+            for row in rows
+            if row["previous_reference"] is None
+        }
+
+        def charge_order(row):
+            narration = row["narration"].strip().lower()
+            if narration == "stamp duty charge":
+                return 0
+            if narration.startswith("charges on sms alert for"):
+                return 1
+            if narration == "transfer charge":
+                return 2
+            return 3
+
+        def sort_key(row):
+            parent = primaries.get(row["previous_reference"], row)
+            is_linked_charge = row["previous_reference"] is not None
+            return (
+                parent["transaction_date"],
+                parent["transaction_time"],
+                is_linked_charge,
+                charge_order(row) if is_linked_charge else 0,
+                row["transaction_time"],
+                row["reference"],
+            )
+
+        rows.sort(key=sort_key)
+
+    def _row(self, transaction_date, narration, prefix, debit, credit):
+        return {
+            "transaction_date": transaction_date.isoformat(), "posting_date": transaction_date.isoformat(),
+            "transaction_time": self._time(), "reference": self._reference(prefix), "previous_reference": None,
+            "narration": narration, "debit": debit, "credit": credit, "running_balance": 0,
+            "maker": self.random.choice(["VINO", "MERCYTBDJ", "ISAACA", "LAYEMOA", "ANIMASHAUND"]),
+            "batch_number": self.random.randint(1430000, 1619999), "record_level": "PRIMARY", "account_level": "LEVEL1", "ledger": "LEDGER1",
+        }
+
+    def _charge(self, transaction_date, previous_reference, narration, amount, prefix, channel):
+        row = self._row(transaction_date, narration, prefix, amount, 0)
+        # Linked charges retain their transaction's sequence number, making it
+        # easy to see that all rows belong to the same transfer.
+        row["reference"] = f"{prefix}{self.random.randint(1, 5):03}/{previous_reference.rsplit('/', 1)[-1]}"
+        row.update({"previous_reference": previous_reference, "maker": "ADMIN", "record_level": "SECONDARY", "channel": channel})
+        return row
+
+    def _dates(self):
+        # Keep transactions on business days while honouring the gap selected
+        # in the form.  This avoids a statement that unrealistically has an
+        # entry on every weekday.
+        dates, cursor = [], self.request.start_date
+        while cursor <= self.request.end_date:
+            candidate = cursor
+            while candidate.weekday() > 4 and candidate <= self.request.end_date:
+                candidate += timedelta(days=1)
+            if candidate <= self.request.end_date:
+                dates.append(candidate)
+            cursor = candidate + timedelta(days=self.random.randint(1, self.request.max_date_gap))
+        return dates or [self.request.start_date]
+
+    def _automatic_dates(self, count):
+        """Spread automatic primary entries across available business days."""
+        if count == 0:
+            return []
+        business_days = []
+        candidate = self.request.start_date
+        while candidate <= self.request.end_date:
+            if candidate.weekday() < 5:
+                business_days.append(candidate)
+            candidate += timedelta(days=1)
+        return [self.random.choice(business_days or [self.request.start_date]) for _ in range(count)]
+
+    def _salary_dates(self):
+        dates, year, month = [], self.request.start_date.year, self.request.start_date.month
+        while (year, month) <= (self.request.end_date.year, self.request.end_date.month):
+            candidate = date(year, month, self.request.salary_day)
+            if self.request.start_date <= candidate <= self.request.end_date:
+                while candidate.weekday() > 4:
+                    candidate -= timedelta(days=1)
+                dates.append(candidate)
+            month += 1
+            if month == 13:
+                year, month = year + 1, 1
+        return dates
+
+    def _amount(self, minimum, maximum):
+        amount = self.random.uniform(minimum, maximum)
+        return round(amount / 1000) * 1000 if self.request.amount_mode == "round" else round(amount, 2)
+
+    def _name(self):
+        first, last = NAMES[self.request.name_origin]
+        return f"{self.random.choice(first)} {self.random.choice(last)}"
+
+    def _reference(self, prefix):
+        self.sequence += self.random.randint(1, 7)
+        return f"{prefix}{self.random.randint(1, 5):03}/{self.sequence}"
+
+    def _time(self):
+        return time(self.random.randint(7, 21), self.random.randint(0, 59), self.random.randint(0, 59)).isoformat()
+
+    @staticmethod
+    def _summary(rows):
+        return {"rows": len(rows), "total_credit": round(sum(row["credit"] for row in rows), 2), "total_debit": round(sum(row["debit"] for row in rows), 2), "closing_balance": rows[-1]["running_balance"]}
