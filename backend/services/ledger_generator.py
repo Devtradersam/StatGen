@@ -60,6 +60,17 @@ class LedgerGenerator:
                 )
             for transaction_date in self._automatic_dates(row_budget // row_cost):
                 rows.extend(self._event(transaction_date, direction, False, rule))
+        # If an opening balance was specified, add an initial opening balance
+        # row so it appears as the first line in the exported ledger.
+        if getattr(self.request, "opening_balance", 0):
+            opening_date = self.request.start_date
+            # Use the first day of the month for the opening row if requested
+            opening_date = date(opening_date.year, opening_date.month, 1)
+            opening_row = self._row(opening_date, "Opening balance", "OPN", 0, 0)
+            # Ensure it sorts to the very top by using an early posting time
+            opening_row["transaction_time"] = "00:00:00"
+            opening_row["maker"] = "SYSTEM"
+            rows.insert(0, opening_row)
 
         self._sort_rows(rows)
         self._recalculate_balances(rows)
@@ -325,7 +336,7 @@ class LedgerGenerator:
         # Keep transactions on business days while honouring the gap selected
         # in the form.  This avoids a statement that unrealistically has an
         # entry on every weekday.
-        dates, cursor = [], self.request.start_date
+        dates, cursor = [], date(self.request.start_date.year, self.request.start_date.month, 1)
         while cursor <= self.request.end_date:
             candidate = cursor
             while candidate.weekday() > 4 and candidate <= self.request.end_date:
@@ -353,13 +364,21 @@ class LedgerGenerator:
         """Spread automatic primary entries across available business days."""
         if count == 0:
             return []
-        business_days = []
-        candidate = self.request.start_date
-        while candidate <= self.request.end_date:
-            if candidate.weekday() < 5:
-                business_days.append(candidate)
-            candidate += timedelta(days=1)
-        return [self.random.choice(business_days or [self.request.start_date]) for _ in range(count)]
+        business_days = self._dates()
+        if not business_days:
+            return [self.request.start_date for _ in range(count)]
+        # If the requested count exceeds available business days, repeat the
+        # last available days.
+        if count >= len(business_days):
+            return business_days[:]
+        # Evenly pick `count` days across the available business days so that
+        # gaps remain bounded by the spacing in `_dates()` (which respects
+        # `max_date_gap`). Use the same distribution logic as scheduled rules.
+        selected = []
+        for occurrence in range(count):
+            index = ((occurrence + 1) * (len(business_days) + 1) // (count + 1)) - 1
+            selected.append(business_days[max(0, index)])
+        return selected
 
     def _salary_dates(self):
         dates, year, month = [], self.request.start_date.year, self.request.start_date.month
