@@ -332,7 +332,21 @@ class LedgerGenerator:
                 candidate += timedelta(days=1)
             if candidate <= self.request.end_date:
                 dates.append(candidate)
-            cursor = candidate + timedelta(days=self.random.randint(1, self.request.max_date_gap))
+            
+            # Pick next date with gap, then adjust for weekends while respecting max_date_gap
+            gap = self.random.randint(1, self.request.max_date_gap)
+            cursor = candidate + timedelta(days=gap)
+            
+            # Move to next business day if needed
+            while cursor.weekday() > 4:
+                cursor += timedelta(days=1)
+            
+            # Ensure we haven't exceeded max_date_gap due to weekend adjustment
+            if (cursor - candidate).days > self.request.max_date_gap:
+                # Back up to the last business day within max_date_gap
+                cursor = candidate + timedelta(days=self.request.max_date_gap)
+                while cursor.weekday() > 4:
+                    cursor -= timedelta(days=1)
         return dates or [self.request.start_date]
 
     def _automatic_dates(self, count):
