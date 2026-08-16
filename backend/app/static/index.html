@@ -39,14 +39,9 @@
       <section>
         <h2>Date and transaction style</h2>
         <div class="grid">
-          <label>Start date<input name="start_date" type="date" value="2024-07-02" required></label>
+          <label>Start date<input name="start_date" type="date" value="2024-07-01" required></label>
           <label>End date<input name="end_date" type="date" value="2024-07-02" required></label>
-          <label>Maximum gap between transaction days<select name="max_date_gap">
-              <option value="3">3 days</option>
-              <option value="4" selected>4 days</option>
-              <option value="7">7 days</option>
-              <option value="14">14 days</option>
-            </select></label>
+          <p class="field-note">Transaction dates are spaced 1–4 calendar days apart, including weekends.</p>
           <label>Amount style<select name="amount_mode">
               <option value="round">Round amounts (₦1,000)</option>
               <option value="any">Exact kobo amounts</option>

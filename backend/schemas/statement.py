@@ -44,7 +44,7 @@ class StatementRequest(BaseModel):
     start_date: date
     end_date: date
     total_rows: int = Field(default=180, ge=1, le=1000)
-    max_date_gap: int = Field(default=4, ge=3, le=31)
+    max_date_gap: Literal[4] = 4
     salary_day: int = Field(default=25, ge=1, le=28)
     inflow_count: int = Field(default=0, ge=0, le=1000)
     outflow_count: int = Field(default=0, ge=0, le=1000)
@@ -75,6 +75,8 @@ class StatementRequest(BaseModel):
     def validate_dates(self):
         if self.end_date < self.start_date:
             raise ValueError("End date must be on or after the start date.")
+        if self.start_date.day != 1:
+            raise ValueError("Start date must be the first day of the month.")
         months = [(target.year, target.month) for target in self.monthly_ending_balances]
         if len(set(months)) != len(months):
             raise ValueError("Choose only one ending balance for each month.")

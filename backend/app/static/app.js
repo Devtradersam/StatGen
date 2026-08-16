@@ -23,6 +23,14 @@ let approvedPreview = null;
 let priceRules = [];
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+function setStartToFirstOfMonth() {
+  const startDate = form.elements.start_date;
+  if (!startDate.value) return;
+  const selected = new Date(`${startDate.value}T00:00:00`);
+  selected.setDate(1);
+  startDate.value = `${selected.getFullYear()}-${String(selected.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
 function statementMonths() {
   const start = form.elements.start_date.value ? new Date(`${form.elements.start_date.value}T00:00:00`) : null;
   const end = form.elements.end_date.value ? new Date(`${form.elements.end_date.value}T00:00:00`) : null;
@@ -214,15 +222,12 @@ document.querySelectorAll("[data-add]").forEach((button) => button.addEventListe
   updateAllocation();
 }));
 
-function businessDaysInRange(year, month, start, end) {
+function calendarDaysInRange(year, month, start, end) {
   const first = new Date(year, month - 1, 1);
   const last = new Date(year, month, 0);
   const from = first > start ? first : start;
   const to = last < end ? last : end;
-  for (let day = new Date(from); day <= to; day.setDate(day.getDate() + 1)) {
-    if (day.getDay() !== 0 && day.getDay() !== 6) return true;
-  }
-  return false;
+  return from <= to;
 }
 
 function rowCost(narration, amount, direction) {
@@ -251,7 +256,7 @@ function configuredRowCount() {
     const selectedMonths = [...rule.querySelectorAll(".month-checks input:checked")].map((input) => Number(input.value));
     for (let year = start.getFullYear(); year <= end.getFullYear(); year += 1) {
       for (const month of selectedMonths) {
-        if (businessDaysInRange(year, month, start, end)) scheduled += occurrences * cost;
+        if (calendarDaysInRange(year, month, start, end)) scheduled += occurrences * cost;
       }
     }
   }
@@ -260,7 +265,7 @@ function configuredRowCount() {
     let year = start.getFullYear();
     let month = start.getMonth() + 1;
     while ((year < end.getFullYear()) || (year === end.getFullYear() && month <= end.getMonth())) {
-      if (businessDaysInRange(year, month, start, end)) scheduled += rule.occurrences_per_month * cost;
+      if (calendarDaysInRange(year, month, start, end)) scheduled += rule.occurrences_per_month * cost;
       month += 1;
       if (month === 13) { year += 1; month = 1; }
     }
@@ -314,6 +319,8 @@ outflowCount.addEventListener("input", () => updateAllocation("outflow"));
 form.addEventListener("input", (event) => {
   if (event.target.matches(".rule-occurrences, .rule-amount, .rule-narration, .month-checks input") || ["start_date", "end_date", "salary_day"].includes(event.target.name)) updateAllocation();
 });
+
+form.elements.start_date.addEventListener("change", setStartToFirstOfMonth);
 form.addEventListener("change", (event) => {
   if (["start_date", "end_date"].includes(event.target.name)) renderMonthlyEndingBalances();
   if (event.target.matches(".rule-occurrences, .rule-amount, .rule-narration, .month-checks input") || ["start_date", "end_date", "salary_day", "sms_enabled", "stamp_duty_enabled", "transfer_charge_enabled"].includes(event.target.name)) updateAllocation();
@@ -375,7 +382,6 @@ form.addEventListener("submit", async (event) => {
   const data = {
     ...fields,
     opening_balance: Number(fields.opening_balance), total_rows: Number(fields.total_rows),
-    max_date_gap: Number(fields.max_date_gap),
     inflow_count: Number(fields.inflow_count), outflow_count: Number(fields.outflow_count),
     salary_enabled: Boolean(form.elements.salary_day), sms_enabled: form.elements.sms_enabled.checked,
     stamp_duty_enabled: form.elements.stamp_duty_enabled.checked, transfer_charge_enabled: form.elements.transfer_charge_enabled.checked,
