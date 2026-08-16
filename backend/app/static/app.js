@@ -428,8 +428,12 @@ downloadPreview.addEventListener("click", async () => {
     const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request, transactions: result.transactions }) });
     if (!response.ok) { const error = await response.json(); throw new Error(error.message || error.detail || "Statement export failed."); }
     const blob = await response.blob();
-    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${request.customer_name.trim().replaceAll(" ", "_")}_statement.xlsx` });
-    link.click(); URL.revokeObjectURL(link.href);
+    const objectUrl = URL.createObjectURL(blob);
+    const link = Object.assign(document.createElement("a"), { href: objectUrl, download: `${request.customer_name.trim().replaceAll(" ", "_")}_statement.xlsx` });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     status.textContent = "Your approved statement has been downloaded.";
   } catch (error) { status.textContent = error.message; }
   finally { button.disabled = false; }
