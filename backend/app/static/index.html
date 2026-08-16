@@ -1,17 +1,20 @@
 <!doctype html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>StatGen — Statement Generator</title>
   <link rel="stylesheet" href="styles.css">
 </head>
+
 <body>
   <main class="page">
     <section class="intro">
       <p class="eyebrow">STATGEN</p>
       <h1>Build the statement you want.</h1>
-      <p>Choose the dates, transaction mix, names, amounts and charges before downloading the 22-column Excel ledger.</p>
+      <p>Choose the dates, transaction mix, names, amounts and charges before downloading the 22-column Excel ledger.
+      </p>
     </section>
 
     <form id="statement-form" class="card">
@@ -20,10 +23,16 @@
         <div class="grid">
           <label>Customer name<input name="customer_name" required placeholder="IWUCHUKWU NNAEMEKA UGOCHUKWU"></label>
           <label>Account number<input name="account_number" value="4040" required></label>
-          <label>Product<select name="product"><option>COOP REGX</option><option>CURRENT</option><option>SAVINGS</option></select></label>
+          <label>Product<select name="product">
+              <option>COOP REGX</option>
+              <option>CURRENT</option>
+              <option>SAVINGS</option>
+            </select></label>
           <label>Bank name<input name="bank_name" value="COOP REGX" required></label>
-          <label>Opening balance (₦)<input name="opening_balance" type="number" min="0" step="0.01" value="0" required></label>
-          <label>Total statement rows<input id="total-rows" name="total_rows" type="number" min="1" max="1000" value="180" required></label>
+          <label>Opening balance (₦)<input name="opening_balance" type="number" min="0" step="0.01" value="0"
+              required></label>
+          <label>Total statement rows<input id="total-rows" name="total_rows" type="number" min="1" max="1000"
+              value="180" required></label>
         </div>
       </section>
 
@@ -32,9 +41,24 @@
         <div class="grid">
           <label>Start date<input name="start_date" type="date" value="2024-07-02" required></label>
           <label>End date<input name="end_date" type="date" value="2024-07-02" required></label>
-          <label>Maximum gap between transaction days<select name="max_date_gap"><option value="2">2 days</option><option value="4" selected>4 days</option><option value="7">7 days</option><option value="14">14 days</option></select></label>
-          <label>Amount style<select name="amount_mode"><option value="round">Round amounts (₦1,000)</option><option value="any">Exact kobo amounts</option></select></label>
-          <label>Name origin<select name="name_origin"><option value="mixed">Mixed Nigerian names</option><option value="igbo">Igbo</option><option value="yoruba">Yoruba</option><option value="edo">Edo / Benin</option><option value="hausa">Hausa</option><option value="urhobo">Urhobo</option></select></label>
+          <label>Maximum gap between transaction days<select name="max_date_gap">
+              <option value="3">3 days</option>
+              <option value="4" selected>4 days</option>
+              <option value="7">7 days</option>
+              <option value="14">14 days</option>
+            </select></label>
+          <label>Amount style<select name="amount_mode">
+              <option value="round">Round amounts (₦1,000)</option>
+              <option value="any">Exact kobo amounts</option>
+            </select></label>
+          <label>Name origin<select name="name_origin">
+              <option value="mixed">Mixed Nigerian names</option>
+              <option value="igbo">Igbo</option>
+              <option value="yoruba">Yoruba</option>
+              <option value="edo">Edo / Benin</option>
+              <option value="hausa">Hausa</option>
+              <option value="urhobo">Urhobo</option>
+            </select></label>
           <label>Optional repeatable seed<input name="seed" placeholder="e.g. adewale-2026"></label>
         </div>
       </section>
@@ -42,9 +66,12 @@
       <section>
         <h2>Automatic entries and charges</h2>
         <div class="toggles">
-          <label class="toggle"><input name="sms_enabled" type="checkbox" checked><span>₦5 SMS charge on each Ft transfer</span></label>
-          <label class="toggle"><input name="stamp_duty_enabled" type="checkbox" checked><span>₦50 stamp duty on each eligible Ft from</span></label>
-          <label class="toggle"><input name="transfer_charge_enabled" type="checkbox"><span>₦10 transfer charge on each Ft to</span></label>
+          <label class="toggle"><input name="sms_enabled" type="checkbox" checked><span>₦5 SMS charge on each Ft
+              transfer</span></label>
+          <label class="toggle"><input name="stamp_duty_enabled" type="checkbox" checked><span>₦50 stamp duty on each
+              eligible Ft from</span></label>
+          <label class="toggle"><input name="transfer_charge_enabled" type="checkbox"><span>₦10 transfer charge on each
+              Ft to</span></label>
         </div>
         <div id="salary-control" class="optional-control">
           <button id="add-salary" class="small" type="button">+ Add salary day</button>
@@ -53,45 +80,91 @@
 
       <section>
         <h2>Row allocation</h2>
-        <p class="section-help">Choose the total number of statement rows above. Scheduled money-in, money-out, salary and their charges use part of that total; the remaining rows are split below. Change either value and the other one adjusts automatically.</p>
+        <p class="section-help">Choose the total number of statement rows above. Scheduled money-in, money-out, salary
+          and their charges use part of that total; the remaining rows are split below. Change either value and the
+          other one adjusts automatically.</p>
         <div class="grid">
-          <label>Automatic money in rows<input id="inflow-count" name="inflow_count" type="number" min="0" max="1000" value="78" required></label>
-          <label>Automatic money out rows<input id="outflow-count" name="outflow_count" type="number" min="0" max="1000" value="102" required></label>
+          <label>Automatic money in rows<input id="inflow-count" name="inflow_count" type="number" min="0" max="1000"
+              value="78" required></label>
+          <label>Automatic money out rows<input id="outflow-count" name="outflow_count" type="number" min="0" max="1000"
+              value="102" required></label>
         </div>
         <p id="row-summary" class="section-help" aria-live="polite"></p>
       </section>
 
       <section>
         <h2>Ending balances</h2>
-        <p class="section-help">Enter the exact closing balance for any month. Amounts accept decimals, for example <code>12500.75</code>. Tick a month to apply its amount, then use the preview tick boxes to choose exactly what appears in the Excel file.</p>
+        <p class="section-help">Enter the exact closing balance for any month. Amounts accept decimals, for example
+          <code>12500.75</code>. Tick a month to apply its amount, then use the preview tick boxes to choose exactly
+          what appears in the Excel file.</p>
         <div class="toggles">
-          <div class="ending-balance-flow"><label class="toggle"><input name="show_inflow_ending_balances" type="checkbox"><span>Show ending balance on all inflow rows</span></label><label>Ending balance (₦)<input name="inflow_ending_balance" type="number" min="0" step="0.01" placeholder="0.00" disabled></label></div>
-          <div class="ending-balance-flow"><label class="toggle"><input name="show_outflow_ending_balances" type="checkbox"><span>Show ending balance on all outflow rows</span></label><label>Ending balance (₦)<input name="outflow_ending_balance" type="number" min="0" step="0.01" placeholder="0.00" disabled></label></div>
+          <div class="ending-balance-flow"><label class="toggle"><input name="show_inflow_ending_balances"
+                type="checkbox"><span>Show ending balance on all inflow rows</span></label><label>Ending balance
+              (₦)<input name="inflow_ending_balance" type="number" min="0" step="0.01" placeholder="0.00"
+                disabled></label></div>
+          <div class="ending-balance-flow"><label class="toggle"><input name="show_outflow_ending_balances"
+                type="checkbox"><span>Show ending balance on all outflow rows</span></label><label>Ending balance
+              (₦)<input name="outflow_ending_balance" type="number" min="0" step="0.01" placeholder="0.00"
+                disabled></label></div>
         </div>
         <div id="ending-balance-months" class="ending-balance-months" aria-live="polite"></div>
       </section>
 
       <section>
-        <div class="section-heading"><div><h2>Price data</h2><p id="price-status">Checking saved marketplace prices…</p></div><button id="refresh-prices" class="small" type="button">↻ Refresh prices</button></div>
-        <p class="section-help">Enter an item you sell or restock (for example, <code>electronics</code>). Refresh searches marketplaces for it; the product and price are then used in the narration. Inflow records a sale; outflow records a restock.</p>
+        <div class="section-heading">
+          <div>
+            <h2>Price data</h2>
+            <p id="price-status">Checking saved marketplace prices…</p>
+          </div><button id="refresh-prices" class="small" type="button">↻ Refresh prices</button>
+        </div>
+        <p class="section-help">Enter an item you sell or restock (for example, <code>electronics</code>). Refresh
+          searches marketplaces for it; the product and price are then used in the narration. Inflow records a sale;
+          outflow records a restock.</p>
         <div class="price-rule-editor">
-          <label>Item to search<input id="price-description" placeholder="e.g. electronics, phone accessories" maxlength="120"></label>
-          <label>Appear as<select id="price-direction"><option value="inflow">Inflow — sale to customer</option><option value="outflow">Outflow — restocking</option></select></label>
+          <label>Item to search<input id="price-description" placeholder="e.g. electronics, phone accessories"
+              maxlength="120"></label>
+          <label>Appear as<select id="price-direction">
+              <option value="inflow">Inflow — sale to customer</option>
+              <option value="outflow">Outflow — restocking</option>
+            </select></label>
           <label>Times each month<input id="price-occurrences" type="number" min="1" max="31" value="1"></label>
           <button id="add-price-rule" class="small" type="button">+ Add item</button>
         </div>
         <div id="price-rules" class="price-rules" aria-live="polite"></div>
-        <label class="toggle"><input name="use_scraped_prices" type="checkbox"><span>Use saved prices in the remaining automatic transaction narrations</span></label>
-        <div class="price-table-wrap"><table><thead><tr><th>Category</th><th>Product count</th><th>Sample products</th></tr></thead><tbody id="price-categories"></tbody></table></div>
+        <label class="toggle"><input name="use_scraped_prices" type="checkbox"><span>Use saved prices in the remaining
+            automatic transaction narrations</span></label>
+        <div class="price-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th>Product count</th>
+                <th>Sample products</th>
+              </tr>
+            </thead>
+            <tbody id="price-categories"></tbody>
+          </table>
+        </div>
       </section>
 
       <section>
-        <div class="section-heading"><div><h2>Money in</h2><p>Set the exact amount, the months it should appear, and how many times it should appear each month. Use <code>{name}</code> for a generated counterparty.</p></div><button class="small" type="button" data-add="inflow">+ Add inflow</button></div>
+        <div class="section-heading">
+          <div>
+            <h2>Money in</h2>
+            <p>Set the exact amount, the months it should appear, and how many times it should appear each month. Use
+              <code>{name}</code> for a generated counterparty.</p>
+          </div><button class="small" type="button" data-add="inflow">+ Add inflow</button>
+        </div>
         <div id="inflow-rules" class="rules"></div>
       </section>
 
       <section>
-        <div class="section-heading"><div><h2>Money out</h2><p>Set the exact amount, the months it should appear, and how many times it should appear each month.</p></div><button class="small" type="button" data-add="outflow">+ Add outflow</button></div>
+        <div class="section-heading">
+          <div>
+            <h2>Money out</h2>
+            <p>Set the exact amount, the months it should appear, and how many times it should appear each month.</p>
+          </div><button class="small" type="button" data-add="outflow">+ Add outflow</button>
+        </div>
         <div id="outflow-rules" class="rules"></div>
       </section>
 
@@ -99,12 +172,43 @@
       <p id="status" role="status"></p>
     </form>
     <section id="preview" class="card preview" hidden aria-live="polite">
-      <div class="section-heading"><div><h2>Statement preview</h2><p id="preview-summary"></p></div><button id="download-preview" type="button">Download this preview</button></div>
-      <p class="section-help">Review the rows below. Change any setting above and select Preview statement again before downloading.</p>
-      <div class="preview-table-wrap"><table><thead><tr><th>Date</th><th>Narration</th><th>Reference</th><th>Debit (₦)</th><th>Credit (₦)</th><th>Balance (₦)</th><th>Show on file</th></tr></thead><tbody id="preview-rows"></tbody></table></div>
+      <div class="section-heading">
+        <div>
+          <h2>Statement preview</h2>
+          <p id="preview-summary"></p>
+        </div><button id="download-preview" type="button">Download this preview</button>
+      </div>
+      <p class="section-help">Review the rows below. Change any setting above and select Preview statement again before
+        downloading.</p>
+      <div class="preview-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Narration</th>
+              <th>Reference</th>
+              <th>Debit (₦)</th>
+              <th>Credit (₦)</th>
+              <th>Balance (₦)</th>
+              <th>Show on file</th>
+            </tr>
+          </thead>
+          <tbody id="preview-rows"></tbody>
+        </table>
+      </div>
     </section>
   </main>
-  <template id="rule-template"><div class="rule"><label>Narration<input class="rule-narration" required></label><label>Amount (₦)<input class="rule-amount" type="number" min="0.01" step="0.01" required></label><label>Times per month<input class="rule-occurrences" type="number" min="1" max="31" required></label><fieldset class="rule-months"><legend>Months</legend><div class="month-checks"></div></fieldset><button class="remove" type="button" aria-label="Remove rule">×</button></div></template>
+  <template id="rule-template">
+    <div class="rule"><label>Narration<input class="rule-narration" required></label><label>Amount (₦)<input
+          class="rule-amount" type="number" min="0.01" step="0.01" required></label><label>Times per month<input
+          class="rule-occurrences" type="number" min="1" max="31" required></label>
+      <fieldset class="rule-months">
+        <legend>Months</legend>
+        <div class="month-checks"></div>
+      </fieldset><button class="remove" type="button" aria-label="Remove rule">×</button>
+    </div>
+  </template>
   <script src="app.js"></script>
 </body>
+
 </html>

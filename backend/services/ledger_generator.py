@@ -30,6 +30,10 @@ class LedgerGenerator:
         """Generate the exact user-configured money-in and money-out schedule."""
         rows = []
         generated_rows = 0
+        # Generate a single master list of business days that respect
+        # `max_date_gap` and reuse it for all scheduling so the constraint is
+        # applied globally (scheduled, price, salary, and automatic dates).
+        self._available_business_days = self._dates()
         for direction, rules in (("credit", self.request.inflow_rules), ("debit", self.request.outflow_rules)):
             for rule in rules:
                 for transaction_date in self._scheduled_dates(rule):
@@ -237,15 +241,23 @@ class LedgerGenerator:
             categories = getattr(self.request, "price_categories", None) or ["building", "electrical", "market"]
             category = self.random.choice(categories)
             narration = self.price_engine.get_narration_in(category, self._name) if direction == "credit" else self.price_engine.get_narration_out(category, self._name)
-            return SimpleNamespace(narration=narration, amount=10_000 if direction == "credit" else 5_000)
+            # Let price engine rules keep their generated amounts
+            return SimpleNamespace(narration=narration, minimum=5000, maximum=20000)
+        # Automatic rules should pick random amounts unless a fixed amount is
+        # explicitly provided in a rule. Provide sensible min/max defaults.
         return SimpleNamespace(
             narration="Ft from {name}" if direction == "credit" else "Ft to {name}",
-            amount=10_000 if direction == "credit" else 5_000,
+            minimum=2000 if direction == "credit" else 1000,
+            maximum=15000 if direction == "credit" else 10000,
         )
 
     def _event_row_count(self, direction, rule):
         narration = rule.narration.strip().lower()
-        amount = rule.amount
+        amount = getattr(rule, "amount", None)
+        if amount is None:
+            # For rules that specify a min/max instead of a fixed amount,
+            # use the maximum as a conservative estimate for charge decisions.
+            amount = getattr(rule, "maximum", getattr(rule, "minimum", 0))
         count = 1
         if self.request.stamp_duty_enabled and narration.startswith("ft from") and amount >= 10_000:
             count += 1
@@ -266,6 +278,11 @@ class LedgerGenerator:
                 last = next_month - timedelta(days=1)
                 start, end = max(first, self.request.start_date), min(last, self.request.end_date)
                 business_days = [start + timedelta(days=offset) for offset in range((end - start).days + 1) if (start + timedelta(days=offset)).weekday() < 5]
+                # If a global available-business sequence exists, prefer those
+                # business days so that `max_date_gap` is enforced for all
+                # generated primaries.
+                if hasattr(self, '_available_business_days'):
+                    business_days = [d for d in self._available_business_days if start <= d <= end]
                 if business_days:
                     for occurrence in range(rule.occurrences_per_month):
                         index = ((occurrence + 1) * (len(business_days) + 1) // (rule.occurrences_per_month + 1)) - 1
@@ -333,38 +350,45 @@ class LedgerGenerator:
         return row
 
     def _dates(self):
-        # Keep transactions on business days while honouring the gap selected
-        # in the form.  This avoids a statement that unrealistically has an
-        # entry on every weekday.
-        dates, cursor = [], date(self.request.start_date.year, self.request.start_date.month, 1)
+        max_gap = self.request.max_date_gap
+        dates   = []
+        cursor  = self.request.start_date
+
+        # Advance to first business day
+        while cursor.weekday() > 4 and cursor <= self.request.end_date:
+            cursor += timedelta(days=1)
+
         while cursor <= self.request.end_date:
-            candidate = cursor
-            while candidate.weekday() > 4 and candidate <= self.request.end_date:
-                candidate += timedelta(days=1)
-            if candidate <= self.request.end_date:
-                dates.append(candidate)
-            
-            # Pick next date with gap, then adjust for weekends while respecting max_date_gap
-            gap = self.random.randint(1, self.request.max_date_gap)
-            cursor = candidate + timedelta(days=gap)
-            
-            # Move to next business day if needed
-            while cursor.weekday() > 4:
-                cursor += timedelta(days=1)
-            
-            # Ensure we haven't exceeded max_date_gap due to weekend adjustment
-            if (cursor - candidate).days > self.request.max_date_gap:
-                # Back up to the last business day within max_date_gap
-                cursor = candidate + timedelta(days=self.request.max_date_gap)
-                while cursor.weekday() > 4:
-                    cursor -= timedelta(days=1)
+            dates.append(cursor)
+
+            gap = self.random.randint(1, max_gap)
+            nxt = cursor + timedelta(days=gap)
+
+            # Step forward past any weekend
+            while nxt.weekday() > 4:
+                nxt += timedelta(days=1)
+
+            # If the forward skip pushed past max_gap, walk backward
+            # to find the last business day still within the window
+            if (nxt - cursor).days > max_gap:
+                bk = cursor + timedelta(days=max_gap)
+                while bk > cursor and bk.weekday() > 4:
+                    bk -= timedelta(days=1)
+                # Only use bk if it landed strictly after cursor
+                # If not (e.g. tight gap across a full weekend),
+                # keep nxt (Monday) — it's the nearest possible
+                if bk > cursor and bk.weekday() < 5:
+                    nxt = bk
+
+            cursor = nxt
+
         return dates or [self.request.start_date]
 
     def _automatic_dates(self, count):
         """Spread automatic primary entries across available business days."""
         if count == 0:
             return []
-        business_days = self._dates()
+        business_days = getattr(self, '_available_business_days', self._dates())
         if not business_days:
             return [self.request.start_date for _ in range(count)]
         # If the requested count exceeds available business days, repeat the
@@ -381,12 +405,26 @@ class LedgerGenerator:
         return selected
 
     def _salary_dates(self):
-        dates, year, month = [], self.request.start_date.year, self.request.start_date.month
+        dates = []
+        year, month = self.request.start_date.year, self.request.start_date.month
+        abd = getattr(self, '_available_business_days', None)
         while (year, month) <= (self.request.end_date.year, self.request.end_date.month):
-            candidate = date(year, month, self.request.salary_day)
-            if self.request.start_date <= candidate <= self.request.end_date:
-                while candidate.weekday() > 4:
-                    candidate -= timedelta(days=1)
+            candidate = None
+            try:
+                desired = date(year, month, self.request.salary_day)
+            except ValueError:
+                # invalid salary day for short month; skip
+                desired = None
+            if desired and self.request.start_date <= desired <= self.request.end_date:
+                if abd:
+                    # choose the available business day in this month closest to desired
+                    month_days = [d for d in abd if d.year == year and d.month == month]
+                    if month_days:
+                        candidate = min(month_days, key=lambda d: abs((d - desired).days))
+                if not candidate:
+                    candidate = desired
+                    while candidate.weekday() > 4:
+                        candidate -= timedelta(days=1)
                 dates.append(candidate)
             month += 1
             if month == 13:
