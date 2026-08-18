@@ -25,6 +25,7 @@ class LedgerOrderingTests(unittest.TestCase):
 
         self.assertEqual(dates[0], date(2026, 8, 3))
         self.assertTrue(all(day.weekday() < 5 for day in dates))
+        self.assertTrue(all((later - earlier).days <= 4 for earlier, later in zip(dates, dates[1:])))
 
     def test_scheduled_dates_do_not_add_rows_between_selected_months(self):
         request = SimpleNamespace(

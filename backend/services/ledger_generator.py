@@ -368,13 +368,19 @@ class LedgerGenerator:
 
         while cursor <= self.request.end_date:
             dates.append(cursor)
-            gap = self.random.randint(1, max_gap)
-            cursor += timedelta(days=gap)
-
-            # Use the cursor itself throughout: no separate candidate can
-            # accidentally be appended before its weekend adjustment.
-            while cursor.weekday() > 4 and cursor <= self.request.end_date:
-                cursor += timedelta(days=1)
+            latest = min(cursor + timedelta(days=max_gap), self.request.end_date)
+            next_business_days = [
+                cursor + timedelta(days=offset)
+                for offset in range(1, (latest - cursor).days + 1)
+                if (cursor + timedelta(days=offset)).weekday() < 5
+            ]
+            if not next_business_days:
+                break
+            # Select directly from weekdays that are no more than max_gap
+            # calendar days away.  Advancing a weekend candidate to Monday
+            # after the fact can turn a four-day gap into a five- or six-day
+            # gap, so it is deliberately avoided here.
+            cursor = self.random.choice(next_business_days)
 
         return dates
 
