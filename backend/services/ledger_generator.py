@@ -30,9 +30,11 @@ class LedgerGenerator:
         """Generate the exact user-configured money-in and money-out schedule."""
         rows = []
         generated_rows = 0
-        # Generate a single master list of calendar days spaced at most four
-        # days apart. Weekends are valid transaction dates.
-        self._available_days = self._dates()
+        # Generate one master list of weekday transaction dates.  Every date
+        # selector below draws from this same gap-constrained pool.
+        self._available_business_days = self._dates()
+        # Kept as an alias for existing helper methods and integrations.
+        self._available_days = self._available_business_days
         for direction, rules in (("credit", self.request.inflow_rules), ("debit", self.request.outflow_rules)):
             for rule in rules:
                 for transaction_date in self._scheduled_dates(rule):
@@ -66,9 +68,8 @@ class LedgerGenerator:
         # If an opening balance was specified, add an initial opening balance
         # row so it appears as the first line in the exported ledger.
         if getattr(self.request, "opening_balance", 0):
-            opening_date = self.request.start_date
-            # Use the first day of the month for the opening row if requested
-            opening_date = date(opening_date.year, opening_date.month, 1)
+            # Use the first available business day for the opening row.
+            opening_date = self._available_business_days[0]
             opening_row = self._row(opening_date, "Opening balance", "OPN", 0, 0)
             # Ensure it sorts to the very top by using an early posting time
             opening_row["transaction_time"] = "00:00:00"
@@ -270,7 +271,7 @@ class LedgerGenerator:
         return count
 
     def _scheduled_dates(self, rule):
-        """Return evenly spaced calendar days for every selected calendar month."""
+        """Return evenly spaced business days for every selected calendar month."""
         dates = []
         year, month = self.request.start_date.year, self.request.start_date.month
         while (year, month) <= (self.request.end_date.year, self.request.end_date.month):
@@ -279,19 +280,60 @@ class LedgerGenerator:
                 next_month = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
                 last = next_month - timedelta(days=1)
                 start, end = max(first, self.request.start_date), min(last, self.request.end_date)
-                available_days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
-                # If a global available-day sequence exists, prefer those days
-                # so the four-day maximum is enforced for all primaries.
-                if hasattr(self, '_available_days'):
-                    available_days = [d for d in self._available_days if start <= d <= end]
-                if available_days:
+                if hasattr(self, "_available_business_days"):
+                    pool = [d for d in self._available_business_days if start <= d <= end]
+                else:
+                    # This path is useful when the method is called directly
+                    # in isolation; it must still never introduce weekends.
+                    pool = [
+                        start + timedelta(days=offset)
+                        for offset in range((end - start).days + 1)
+                        if (start + timedelta(days=offset)).weekday() < 5
+                    ]
+                if pool:
                     for occurrence in range(rule.occurrences_per_month):
-                        index = ((occurrence + 1) * (len(available_days) + 1) // (rule.occurrences_per_month + 1)) - 1
-                        dates.append(available_days[max(0, index)])
+                        index = ((occurrence + 1) * (len(pool) + 1) // (rule.occurrences_per_month + 1)) - 1
+                        dates.append(pool[max(0, index)])
             month += 1
             if month == 13:
                 year, month = year + 1, 1
-        return dates
+        return self._fill_scheduled_date_gaps(dates)
+
+    def _fill_scheduled_date_gaps(self, dates):
+        """Fill gaps between scheduled dates, including across month boundaries."""
+        if not dates:
+            return []
+
+        max_gap = getattr(self.request, "max_date_gap", 4)
+        pool = getattr(self, "_available_business_days", None)
+        if pool is None:
+            pool = [
+                self.request.start_date + timedelta(days=offset)
+                for offset in range((self.request.end_date - self.request.start_date).days + 1)
+                if (self.request.start_date + timedelta(days=offset)).weekday() < 5
+            ]
+
+        filled = [min(dates)]
+        for scheduled_date in sorted(dates)[1:]:
+            previous = filled[-1]
+            # Add intervening dates from the global business-day pool until
+            # the next scheduled date is within the configured maximum gap.
+            while (scheduled_date - previous).days > max_gap:
+                fillers = [d for d in pool if previous < d < scheduled_date and (d - previous).days <= max_gap]
+                if not fillers:
+                    # A weekday fallback keeps the invariant intact even if a
+                    # custom pool was sparsely populated.
+                    filler = previous + timedelta(days=max_gap)
+                    while filler.weekday() > 4:
+                        filler -= timedelta(days=1)
+                    if filler <= previous:
+                        break
+                else:
+                    filler = fillers[-1]
+                filled.append(filler)
+                previous = filler
+            filled.append(scheduled_date)
+        return filled
 
     @staticmethod
     def _sort_rows(rows):
@@ -355,12 +397,22 @@ class LedgerGenerator:
         dates   = []
         cursor  = self.request.start_date
 
+        # A statement can begin on the first of a month, which may be a
+        # weekend. Advance the cursor before it is ever appended.
+        while cursor.weekday() > 4 and cursor <= self.request.end_date:
+            cursor += timedelta(days=1)
+
         while cursor <= self.request.end_date:
             dates.append(cursor)
             gap = self.random.randint(1, max_gap)
             cursor += timedelta(days=gap)
 
-        return dates or [self.request.start_date]
+            # Use the cursor itself throughout: no separate candidate can
+            # accidentally be appended before its weekend adjustment.
+            while cursor.weekday() > 4 and cursor <= self.request.end_date:
+                cursor += timedelta(days=1)
+
+        return dates
 
     def _automatic_dates(self, count):
         """Spread automatic primary entries across available calendar days."""

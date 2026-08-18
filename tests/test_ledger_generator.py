@@ -13,6 +13,42 @@ from services.price_engine import PriceEngine
 
 
 class LedgerOrderingTests(unittest.TestCase):
+    def test_date_pool_starts_on_a_weekday_and_contains_no_weekends(self):
+        request = SimpleNamespace(
+            start_date=date(2026, 8, 1),  # Saturday
+            end_date=date(2026, 8, 31),
+            max_date_gap=4,
+            seed="weekday-pool-test",
+        )
+
+        dates = LedgerGenerator(request)._dates()
+
+        self.assertEqual(dates[0], date(2026, 8, 3))
+        self.assertTrue(all(day.weekday() < 5 for day in dates))
+
+    def test_scheduled_dates_fill_gaps_across_unselected_months(self):
+        request = SimpleNamespace(
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 3, 31),
+            max_date_gap=4,
+            seed="scheduled-gap-test",
+        )
+        generator = LedgerGenerator(request)
+        generator._available_business_days = [
+            date(2026, 1, 2), date(2026, 1, 6), date(2026, 1, 9),
+            date(2026, 2, 2), date(2026, 2, 6), date(2026, 2, 10),
+            date(2026, 2, 13), date(2026, 2, 17), date(2026, 2, 20),
+            date(2026, 2, 24), date(2026, 2, 27), date(2026, 3, 3),
+            date(2026, 3, 6), date(2026, 3, 10), date(2026, 3, 13),
+        ]
+        rule = SimpleNamespace(months=[1, 3], occurrences_per_month=1)
+
+        dates = generator._scheduled_dates(rule)
+
+        self.assertTrue(all(day.weekday() < 5 for day in dates))
+        self.assertTrue(all((later - earlier).days <= 4 for earlier, later in zip(dates, dates[1:])))
+        self.assertTrue(any(day.month == 2 for day in dates))
+
     def test_total_primary_rows_includes_scheduled_entries_and_salary(self):
         request = SimpleNamespace(
             start_date=date(2026, 1, 1),
