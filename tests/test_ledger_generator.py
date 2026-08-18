@@ -26,7 +26,7 @@ class LedgerOrderingTests(unittest.TestCase):
         self.assertEqual(dates[0], date(2026, 8, 3))
         self.assertTrue(all(day.weekday() < 5 for day in dates))
 
-    def test_scheduled_dates_fill_gaps_across_unselected_months(self):
+    def test_scheduled_dates_do_not_add_rows_between_selected_months(self):
         request = SimpleNamespace(
             start_date=date(2026, 1, 1),
             end_date=date(2026, 3, 31),
@@ -45,9 +45,9 @@ class LedgerOrderingTests(unittest.TestCase):
 
         dates = generator._scheduled_dates(rule)
 
+        self.assertEqual(len(dates), 2)
         self.assertTrue(all(day.weekday() < 5 for day in dates))
-        self.assertTrue(all((later - earlier).days <= 4 for earlier, later in zip(dates, dates[1:])))
-        self.assertTrue(any(day.month == 2 for day in dates))
+        self.assertFalse(any(day.month == 2 for day in dates))
 
     def test_total_primary_rows_includes_scheduled_entries_and_salary(self):
         request = SimpleNamespace(

@@ -297,43 +297,7 @@ class LedgerGenerator:
             month += 1
             if month == 13:
                 year, month = year + 1, 1
-        return self._fill_scheduled_date_gaps(dates)
-
-    def _fill_scheduled_date_gaps(self, dates):
-        """Fill gaps between scheduled dates, including across month boundaries."""
-        if not dates:
-            return []
-
-        max_gap = getattr(self.request, "max_date_gap", 4)
-        pool = getattr(self, "_available_business_days", None)
-        if pool is None:
-            pool = [
-                self.request.start_date + timedelta(days=offset)
-                for offset in range((self.request.end_date - self.request.start_date).days + 1)
-                if (self.request.start_date + timedelta(days=offset)).weekday() < 5
-            ]
-
-        filled = [min(dates)]
-        for scheduled_date in sorted(dates)[1:]:
-            previous = filled[-1]
-            # Add intervening dates from the global business-day pool until
-            # the next scheduled date is within the configured maximum gap.
-            while (scheduled_date - previous).days > max_gap:
-                fillers = [d for d in pool if previous < d < scheduled_date and (d - previous).days <= max_gap]
-                if not fillers:
-                    # A weekday fallback keeps the invariant intact even if a
-                    # custom pool was sparsely populated.
-                    filler = previous + timedelta(days=max_gap)
-                    while filler.weekday() > 4:
-                        filler -= timedelta(days=1)
-                    if filler <= previous:
-                        break
-                else:
-                    filler = fillers[-1]
-                filled.append(filler)
-                previous = filler
-            filled.append(scheduled_date)
-        return filled
+        return dates
 
     @staticmethod
     def _sort_rows(rows):
