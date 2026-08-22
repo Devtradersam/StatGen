@@ -283,39 +283,18 @@ function configuredRowCount() {
   return { scheduled, salary };
 }
 
-function nearestAllocation(remaining, preferredInflow) {
-  const inflowCost = automaticRowCost("inflow");
-  const outflowCost = automaticRowCost("outflow");
-  let best = null;
-  for (let inflow = 0; inflow <= remaining; inflow += inflowCost) {
-    const outflow = remaining - inflow;
-    if (outflow % outflowCost === 0 && (!best || Math.abs(inflow - preferredInflow) < Math.abs(best - preferredInflow))) best = inflow;
-  }
-  return best;
-}
-
-function updateAllocation(changed) {
-  const total = Number(totalRows.value) || 0;
+function updateAllocation() {
+  // New logic: inflow + outflow drive the total — total is read-only display
   const { scheduled, salary } = configuredRowCount();
-  const remaining = Math.max(0, total - scheduled - salary);
-  const requestedInflow = changed === "outflow" ? remaining - (Number(outflowCount.value) || 0)
-    : changed === "total" ? Math.ceil(remaining / 2) : Number(inflowCount.value) || 0;
-  const inflow = nearestAllocation(remaining, Math.max(0, Math.min(requestedInflow, remaining)));
-  const overflow = Math.max(0, scheduled + salary - total);
-  if (inflow === null && !overflow) {
-    rowSummary.textContent = `The selected charge settings cannot make exactly ${remaining} remaining rows. Change the total or charge settings.`;
-    return;
-  }
-  inflowCount.value = inflow || 0;
-  outflowCount.value = remaining - (inflow || 0);
-  rowSummary.textContent = overflow
-    ? `${scheduled} scheduled rows + ${salary} salary rows already exceed your total by ${overflow}. Increase Total statement rows or remove entries.`
-    : `${total} statement rows: ${scheduled} scheduled rows + ${salary} salary rows + ${Number(inflowCount.value)} automatic money-in rows + ${Number(outflowCount.value)} automatic money-out rows.`;
+  const inflow = Number(inflowCount.value) || 0;
+  const outflow = Number(outflowCount.value) || 0;
+  const total = scheduled + salary + inflow + outflow;
+  totalRows.value = total;
+  rowSummary.textContent = `${total} statement rows: ${scheduled} scheduled rows + ${salary} salary rows + ${inflow} automatic money-in rows + ${outflow} automatic money-out rows.`;
 }
 
-totalRows.addEventListener("input", () => updateAllocation("total"));
-inflowCount.addEventListener("input", () => updateAllocation("inflow"));
-outflowCount.addEventListener("input", () => updateAllocation("outflow"));
+inflowCount.addEventListener("input", () => updateAllocation());
+outflowCount.addEventListener("input", () => updateAllocation());
 form.addEventListener("input", (event) => {
   if (event.target.matches(".rule-occurrences, .rule-amount, .rule-narration, .month-checks input") || ["start_date", "end_date", "salary_day"].includes(event.target.name)) updateAllocation();
 });

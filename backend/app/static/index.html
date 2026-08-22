@@ -31,7 +31,7 @@
           <label>Bank name<input name="bank_name" value="COOP REGX" required></label>
           <label>Opening balance (₦)<input name="opening_balance" type="number" min="0" step="0.01" value="0"
               required></label>
-          <label>Total statement rows<input id="total-rows" name="total_rows" type="number" min="1" max="1000"
+          <label>Total statement rows<input id="total-rows" name="total_rows" type="number" min="1" max="1000" readonly
               value="180" required></label>
         </div>
       </section>
@@ -91,7 +91,8 @@
         <h2>Ending balances</h2>
         <p class="section-help">Enter the exact closing balance for any month. Amounts accept decimals, for example
           <code>12500.75</code>. Tick a month to apply its amount, then use the preview tick boxes to choose exactly
-          what appears in the Excel file.</p>
+          what appears in the Excel file.
+        </p>
         <div class="toggles">
           <div class="ending-balance-flow"><label class="toggle"><input name="show_inflow_ending_balances"
                 type="checkbox"><span>Show ending balance on all inflow rows</span></label><label>Ending balance
@@ -147,7 +148,8 @@
           <div>
             <h2>Money in</h2>
             <p>Set the exact amount, the months it should appear, and how many times it should appear each month. Use
-              <code>{name}</code> for a generated counterparty.</p>
+              <code>{name}</code> for a generated counterparty.
+            </p>
           </div><button class="small" type="button" data-add="inflow">+ Add inflow</button>
         </div>
         <div id="inflow-rules" class="rules"></div>
