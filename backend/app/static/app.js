@@ -349,7 +349,6 @@ form.addEventListener("submit", async (event) => {
     show_outflow_ending_balances: form.elements.show_outflow_ending_balances.checked,
     inflow_ending_balance: form.elements.show_inflow_ending_balances.checked ? Number(form.elements.inflow_ending_balance.value) : null,
     outflow_ending_balance: form.elements.show_outflow_ending_balances.checked ? Number(form.elements.outflow_ending_balance.value) : null,
-    use_scraped_prices: form.elements.use_scraped_prices.checked,
     price_categories: [],
     price_rules: priceRules,
     monthly_ending_balances: [...endingBalanceMonths.querySelectorAll(".ending-balance-month")]

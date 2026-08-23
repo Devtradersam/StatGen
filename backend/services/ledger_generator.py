@@ -150,6 +150,7 @@ class LedgerGenerator:
             narration, amount = engine.get_sale_narration(category, self._name, rule.description, getattr(rule, "appearance", "customer-sales"))
         else:
             narration, amount = engine.get_restock_narration(category, rule.description, getattr(rule, "appearance", "business-restocking"))
+            amount = self.random.uniform(500_000, 2_000_000)
         generated_rule = SimpleNamespace(narration=narration, amount=amount)
         return self._event(transaction_date, direction, False, generated_rule)
 
