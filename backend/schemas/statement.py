@@ -31,7 +31,7 @@ class PriceRule(BaseModel):
     def validate_appearance(self):
         allowed = {
             "inflow": {"customer-sales", "business-sales", "day-to-day-expenses", "personal-expenses"},
-            "outflow": {"business-restocking", "business-expenses", "purchase", "day-to-day-expenses", "personal-expenses"},
+            "outflow": {"business-restocking", "business-expenses", "purchase"},
         }
         if self.appearance not in allowed[self.direction]:
             raise ValueError("Choose a transaction type that is available for the selected flow.")
@@ -62,6 +62,7 @@ class StatementRequest(BaseModel):
     name_origin: Literal["edo", "yoruba", "igbo", "hausa", "urhobo", "mixed"] = "mixed"
     amount_mode: Literal["round", "any"] = "round"
     salary_enabled: bool = True
+    salary_price: float = Field(default=500000, gt=0)
     salary_description: str = Field(default="Salary", min_length=2, max_length=250)
     sms_enabled: bool = True
     stamp_duty_enabled: bool = True

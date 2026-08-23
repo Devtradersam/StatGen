@@ -113,16 +113,21 @@
           </div>
         </div>
         <div class="price-rule-editor">
-          <label>Price category<select id="price-description" aria-label="Price category">
-              <option value="">Loading categories…</option>
-            </select></label>
-          <label>Appear as<select id="price-direction">
-              <option value="inflow">Inflow — sale to customer</option>
-              <option value="outflow">Outflow — restocking</option>
-            </select></label>
-          <label id="price-appearance-control" hidden>Transaction type<select id="price-appearance" aria-label="Transaction type"></select></label>
-          <label>Times each month<input id="price-occurrences" type="number" min="1" max="31" value="1"></label>
-          <button id="add-price-rule" class="small" type="button">+ Add item</button>
+          <div class="price-rule-row">
+            <label>Price category - inflow<select id="price-description" aria-label="Price category - inflow">
+                <option value="">Loading categories…</option>
+              </select></label>
+            <label>Times each month<input id="price-inflow-occurrences" type="number" min="1" max="31"
+                value="1"></label>
+            <button id="add-inflow-price-rule" class="small" type="button">+ Add item</button>
+          </div>
+          <div class="price-rule-row">
+            <label>Transaction type - outflow<select id="price-appearance"
+                aria-label="Transaction type - outflow"></select></label>
+            <label>Times each month<input id="price-outflow-occurrences" type="number" min="1" max="31"
+                value="1"></label>
+            <button id="add-outflow-price-rule" class="small secondary" type="button">+ Add item</button>
+          </div>
         </div>
         <div id="price-rules" class="price-rules" aria-live="polite"></div>
         <label class="toggle"><input name="use_scraped_prices" type="checkbox"><span>Use curated prices in the

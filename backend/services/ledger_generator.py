@@ -220,7 +220,7 @@ class LedgerGenerator:
         if is_salary:
             description = getattr(self.request, "salary_description", "Salary").strip()
             narration = "Salary" if description.lower() == "salary" else f"Salary - {description}"
-            amount = self._amount(500000, 900000)
+            amount = getattr(self.request, "salary_price", 500000)
             prefix = "SAL"
         else:
             rule = rule or self.random.choice(self.request.inflow_rules if direction == "credit" else self.request.outflow_rules)

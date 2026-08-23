@@ -12,41 +12,23 @@ const previewSummary = document.querySelector("#preview-summary");
 const downloadPreview = document.querySelector("#download-preview");
 const endingBalanceMonths = document.querySelector("#ending-balance-months");
 const priceDescription = document.querySelector("#price-description");
-const priceDirection = document.querySelector("#price-direction");
 const priceAppearance = document.querySelector("#price-appearance");
-const priceAppearanceControl = document.querySelector("#price-appearance-control");
-const priceOccurrences = document.querySelector("#price-occurrences");
-const addPriceRule = document.querySelector("#add-price-rule");
+const priceInflowOccurrences = document.querySelector("#price-inflow-occurrences");
+const priceOutflowOccurrences = document.querySelector("#price-outflow-occurrences");
+const addInflowPriceRule = document.querySelector("#add-inflow-price-rule");
+const addOutflowPriceRule = document.querySelector("#add-outflow-price-rule");
 const priceRulesContainer = document.querySelector("#price-rules");
 let approvedPreview = null;
 let priceRules = [];
 const priceCategoryLabels = new Map();
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const priceAppearances = {
-  inflow: [
-    ["customer-sales", "Customer sale"],
-    ["business-sales", "Business sales"],
-    ["day-to-day-expenses", "Day-to-day expenses"],
-    ["personal-expenses", "Personal expenses"],
-  ],
-  outflow: [
-    ["business-restocking", "Business restocking"],
-    ["business-expenses", "Business expenses"],
-    ["purchase", "Purchase"],
-    ["day-to-day-expenses", "Day-to-day expenses"],
-    ["personal-expenses", "Personal expenses"],
-  ],
-};
+const priceAppearances = [
+  ["business-restocking", "Business restocking"],
+  ["business-expenses", "Business expenses"],
+  ["purchase", "Purchase"],
+];
 
-function syncPriceAppearances() {
-  const options = priceAppearances[priceDirection.value];
-  priceAppearance.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
-  // Inflow is always a customer sale; this choice is only needed for outflow.
-  priceAppearanceControl.hidden = priceDirection.value !== "outflow";
-}
-
-priceDirection.addEventListener("change", syncPriceAppearances);
-syncPriceAppearances();
+priceAppearance.replaceChildren(new Option("Choose a transaction type", "", true, true), ...priceAppearances.map(([value, label]) => new Option(label, value)));
 
 function setStartToFirstOfMonth() {
   const startDate = form.elements.start_date;
@@ -138,7 +120,7 @@ function renderPriceRules() {
     entry.innerHTML = `<strong></strong><span></span><span></span><span>${rule.occurrences_per_month} time(s) each month</span><button class="remove" type="button" aria-label="Remove ${rule.description}">×</button>`;
     entry.querySelector("strong").textContent = priceCategoryLabels.get(rule.description) || rule.description;
     entry.querySelector("span").textContent = flow;
-    entry.querySelectorAll("span")[1].textContent = priceAppearances[rule.direction].find(([value]) => value === rule.appearance)?.[1] || rule.appearance;
+    entry.querySelectorAll("span")[1].textContent = rule.direction === "inflow" ? "Price category" : priceAppearances.find(([value]) => value === rule.appearance)?.[1] || rule.appearance;
     entry.querySelector("button").addEventListener("click", () => {
       priceRules.splice(index, 1);
       renderPriceRules();
@@ -149,27 +131,30 @@ function renderPriceRules() {
   }));
 }
 
-addPriceRule.addEventListener("click", () => {
+function addPriceRule(direction) {
   const description = priceDescription.value;
-  const occurrences_per_month = Number(priceOccurrences.value);
+  const occurrences_per_month = Number((direction === "inflow" ? priceInflowOccurrences : priceOutflowOccurrences).value);
   if (!description) { status.textContent = "Choose a price category."; return; }
   if (!Number.isInteger(occurrences_per_month) || occurrences_per_month < 1 || occurrences_per_month > 31) { status.textContent = "Times each month must be between 1 and 31."; return; }
-  const direction = priceDirection.value;
+  const appearance = direction === "inflow" ? "customer-sales" : priceAppearance.value;
+  if (direction === "outflow" && !appearance) { status.textContent = "Choose a transaction type for the outflow."; return; }
   if (priceRules.some((rule) => rule.description === description && rule.direction === direction)) {
     status.textContent = "This category is already scheduled for that flow. Change its monthly count instead of adding it again.";
     return;
   }
-  priceRules.push({ description, direction, appearance: priceAppearance.value, occurrences_per_month });
-  priceDescription.value = "";
-  priceOccurrences.value = "1";
+  priceRules.push({ description, direction, appearance, occurrences_per_month });
+  (direction === "inflow" ? priceInflowOccurrences : priceOutflowOccurrences).value = "1";
   renderPriceRules();
   hidePreview();
   updateAllocation();
-});
+}
+
+addInflowPriceRule.addEventListener("click", () => addPriceRule("inflow"));
+addOutflowPriceRule.addEventListener("click", () => addPriceRule("outflow"));
 
 function setSalaryDay(enabled) {
   salaryControl.innerHTML = enabled
-    ? `<label>Salary day<select name="salary_day"><option value="20">20th</option><option value="25" selected>25th</option><option value="28">28th</option></select></label><label>Salary description<input name="salary_description" value="Salary" maxlength="250" required></label><button id="remove-salary" class="small secondary" type="button">Remove salary</button>`
+    ? `<label>Salary day<select name="salary_day"><option value="20">20th</option><option value="25" selected>25th</option><option value="28">28th</option></select></label><label>Salary price (₦)<input name="salary_price" type="number" min="0.01" step="0.01" value="500000" required></label><label>Salary description<input name="salary_description" value="Salary" maxlength="250" required></label><button id="remove-salary" class="small secondary" type="button">Remove salary</button>`
     : `<button id="add-salary" class="small" type="button">+ Add salary day</button>`;
   salaryControl.querySelector("button").addEventListener("click", () => {
     hidePreview();
@@ -272,7 +257,7 @@ function configuredRowCount() {
     for (let year = start.getFullYear(); year <= end.getFullYear(); year += 1) {
       for (let month = 1; month <= 12; month += 1) {
         const candidate = new Date(year, month - 1, salaryDay);
-        if (candidate >= start && candidate <= end) salary += rowCost("Salary", 500000, "inflow");
+        if (candidate >= start && candidate <= end) salary += rowCost("Salary", Number(form.elements.salary_price.value), "inflow");
       }
     }
   }
@@ -292,13 +277,13 @@ function updateAllocation() {
 inflowCount.addEventListener("input", () => updateAllocation());
 outflowCount.addEventListener("input", () => updateAllocation());
 form.addEventListener("input", (event) => {
-  if (event.target.matches(".rule-occurrences, .rule-amount, .rule-narration, .month-checks input") || ["start_date", "end_date", "salary_day"].includes(event.target.name)) updateAllocation();
+  if (event.target.matches(".rule-occurrences, .rule-amount, .rule-narration, .month-checks input") || ["start_date", "end_date", "salary_day", "salary_price"].includes(event.target.name)) updateAllocation();
 });
 
 form.elements.start_date.addEventListener("change", setStartToFirstOfMonth);
 form.addEventListener("change", (event) => {
   if (["start_date", "end_date"].includes(event.target.name)) renderMonthlyEndingBalances();
-  if (event.target.matches(".rule-occurrences, .rule-amount, .rule-narration, .month-checks input") || ["start_date", "end_date", "salary_day", "sms_enabled", "stamp_duty_enabled", "transfer_charge_enabled"].includes(event.target.name)) updateAllocation();
+  if (event.target.matches(".rule-occurrences, .rule-amount, .rule-narration, .month-checks input") || ["start_date", "end_date", "salary_day", "salary_price", "sms_enabled", "stamp_duty_enabled", "transfer_charge_enabled"].includes(event.target.name)) updateAllocation();
 });
 
 updateAllocation();
@@ -358,7 +343,7 @@ form.addEventListener("submit", async (event) => {
     ...fields,
     opening_balance: Number(fields.opening_balance), total_rows: Number(fields.total_rows),
     inflow_count: Number(fields.inflow_count), outflow_count: Number(fields.outflow_count),
-    salary_enabled: Boolean(form.elements.salary_day), sms_enabled: form.elements.sms_enabled.checked,
+    salary_enabled: Boolean(form.elements.salary_day), salary_price: form.elements.salary_price ? Number(fields.salary_price) : 500000, sms_enabled: form.elements.sms_enabled.checked,
     stamp_duty_enabled: form.elements.stamp_duty_enabled.checked, transfer_charge_enabled: form.elements.transfer_charge_enabled.checked,
     show_inflow_ending_balances: form.elements.show_inflow_ending_balances.checked,
     show_outflow_ending_balances: form.elements.show_outflow_ending_balances.checked,
