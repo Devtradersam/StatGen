@@ -11,17 +11,42 @@ const previewRows = document.querySelector("#preview-rows");
 const previewSummary = document.querySelector("#preview-summary");
 const downloadPreview = document.querySelector("#download-preview");
 const endingBalanceMonths = document.querySelector("#ending-balance-months");
-const priceStatus = document.querySelector("#price-status");
-const refreshPrices = document.querySelector("#refresh-prices");
-const priceCategories = document.querySelector("#price-categories");
 const priceDescription = document.querySelector("#price-description");
 const priceDirection = document.querySelector("#price-direction");
+const priceAppearance = document.querySelector("#price-appearance");
+const priceAppearanceControl = document.querySelector("#price-appearance-control");
 const priceOccurrences = document.querySelector("#price-occurrences");
 const addPriceRule = document.querySelector("#add-price-rule");
 const priceRulesContainer = document.querySelector("#price-rules");
 let approvedPreview = null;
 let priceRules = [];
+const priceCategoryLabels = new Map();
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const priceAppearances = {
+  inflow: [
+    ["customer-sales", "Customer sale"],
+    ["business-sales", "Business sales"],
+    ["day-to-day-expenses", "Day-to-day expenses"],
+    ["personal-expenses", "Personal expenses"],
+  ],
+  outflow: [
+    ["business-restocking", "Business restocking"],
+    ["business-expenses", "Business expenses"],
+    ["purchase", "Purchase"],
+    ["day-to-day-expenses", "Day-to-day expenses"],
+    ["personal-expenses", "Personal expenses"],
+  ],
+};
+
+function syncPriceAppearances() {
+  const options = priceAppearances[priceDirection.value];
+  priceAppearance.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+  // Inflow is always a customer sale; this choice is only needed for outflow.
+  priceAppearanceControl.hidden = priceDirection.value !== "outflow";
+}
+
+priceDirection.addEventListener("change", syncPriceAppearances);
+syncPriceAppearances();
 
 function setStartToFirstOfMonth() {
   const startDate = form.elements.start_date;
@@ -94,46 +119,14 @@ async function loadPriceStatus() {
     const response = await fetch("/api/prices/status");
     if (!response.ok) throw new Error("Price status is unavailable.");
     const result = await response.json();
-    const date = result.last_scraped ? new Date(result.last_scraped).toLocaleString() : "never";
-    priceStatus.textContent = result.total ? `${result.total} products in database · Last updated: ${date}` : "No price data — click Refresh to scrape.";
-    form.elements.use_scraped_prices.checked = result.total > 0;
-    const categories = Object.entries(result.by_category || {});
-    const samples = await Promise.all(categories.map(async ([category]) => {
-      const products = await fetch(`/api/prices/products?category=${encodeURIComponent(category)}&limit=2`).then((response) => response.ok ? response.json() : []);
-      return [category, products.map((product) => product.product_name).join(", ") || "—"];
-    }));
-    const sampleByCategory = new Map(samples);
-    priceCategories.replaceChildren(...categories.map(([category, count]) => {
-      const row = document.createElement("tr");
-      [category, count, sampleByCategory.get(category)].forEach((value) => { const cell = document.createElement("td"); cell.textContent = value; row.append(cell); });
-      return row;
-    }));
+    result.categories.forEach((category) => priceCategoryLabels.set(category.key, category.label));
+    priceDescription.replaceChildren(new Option("Choose a category", "", true, true), ...result.categories.map((category) => new Option(category.label, category.key)));
     return result.total;
   } catch (_) {
-    priceStatus.textContent = "Price data is unavailable; statements will use the standard narrations.";
+    priceDescription.replaceChildren(new Option("Price categories unavailable", "", true, true));
     return 0;
   }
 }
-
-refreshPrices.addEventListener("click", async () => {
-  refreshPrices.disabled = true;
-  priceStatus.textContent = "Scraping marketplace prices in the background…";
-  try {
-    const response = await fetch("/api/prices/refresh", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ search_terms: priceRules.map((rule) => rule.description) }),
-    });
-    if (!response.ok) throw new Error("Could not start the price refresh.");
-    const initialTotal = await loadPriceStatus();
-    let attempts = 0;
-    const timer = setInterval(async () => {
-      attempts += 1;
-      const total = await loadPriceStatus();
-      if (total > initialTotal || attempts >= 24) { clearInterval(timer); refreshPrices.disabled = false; }
-    }, 5000);
-  } catch (error) { priceStatus.textContent = error.message; refreshPrices.disabled = false; }
-});
 
 loadPriceStatus();
 
@@ -141,10 +134,11 @@ function renderPriceRules() {
   priceRulesContainer.replaceChildren(...priceRules.map((rule, index) => {
     const entry = document.createElement("div");
     entry.className = "price-rule";
-    const flow = rule.direction === "inflow" ? "Inflow — customer sales" : "Outflow — restocking";
-    entry.innerHTML = `<strong></strong><span></span><span>${rule.occurrences_per_month} time(s) each month</span><button class="remove" type="button" aria-label="Remove ${rule.description}">×</button>`;
-    entry.querySelector("strong").textContent = rule.description;
+    const flow = rule.direction === "inflow" ? "Inflow" : "Outflow";
+    entry.innerHTML = `<strong></strong><span></span><span></span><span>${rule.occurrences_per_month} time(s) each month</span><button class="remove" type="button" aria-label="Remove ${rule.description}">×</button>`;
+    entry.querySelector("strong").textContent = priceCategoryLabels.get(rule.description) || rule.description;
     entry.querySelector("span").textContent = flow;
+    entry.querySelectorAll("span")[1].textContent = priceAppearances[rule.direction].find(([value]) => value === rule.appearance)?.[1] || rule.appearance;
     entry.querySelector("button").addEventListener("click", () => {
       priceRules.splice(index, 1);
       renderPriceRules();
@@ -156,19 +150,21 @@ function renderPriceRules() {
 }
 
 addPriceRule.addEventListener("click", () => {
-  const description = priceDescription.value.trim();
+  const description = priceDescription.value;
   const occurrences_per_month = Number(priceOccurrences.value);
-  if (description.length < 2) { status.textContent = "Enter at least two characters for the item to search."; return; }
+  if (!description) { status.textContent = "Choose a price category."; return; }
   if (!Number.isInteger(occurrences_per_month) || occurrences_per_month < 1 || occurrences_per_month > 31) { status.textContent = "Times each month must be between 1 and 31."; return; }
-  priceRules.push({ description, direction: priceDirection.value, occurrences_per_month });
+  const direction = priceDirection.value;
+  if (priceRules.some((rule) => rule.description === description && rule.direction === direction)) {
+    status.textContent = "This category is already scheduled for that flow. Change its monthly count instead of adding it again.";
+    return;
+  }
+  priceRules.push({ description, direction, appearance: priceAppearance.value, occurrences_per_month });
   priceDescription.value = "";
   priceOccurrences.value = "1";
   renderPriceRules();
   hidePreview();
   updateAllocation();
-  // Adding an item immediately starts a targeted marketplace search.  The
-  // Refresh button can still be used later to update all selected items.
-  refreshPrices.click();
 });
 
 function setSalaryDay(enabled) {
@@ -369,6 +365,7 @@ form.addEventListener("submit", async (event) => {
     inflow_ending_balance: form.elements.show_inflow_ending_balances.checked ? Number(form.elements.inflow_ending_balance.value) : null,
     outflow_ending_balance: form.elements.show_outflow_ending_balances.checked ? Number(form.elements.outflow_ending_balance.value) : null,
     use_scraped_prices: form.elements.use_scraped_prices.checked,
+    price_categories: [],
     price_rules: priceRules,
     monthly_ending_balances: [...endingBalanceMonths.querySelectorAll(".ending-balance-month")]
       .filter((target) => target.querySelector(".ending-balance-enabled").checked)

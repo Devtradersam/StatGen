@@ -20,11 +20,22 @@ class FlowRule(BaseModel):
 
 
 class PriceRule(BaseModel):
-    """A searched product that should produce recurring statement entries."""
+    """A curated price category that should produce recurring statement entries."""
 
     description: str = Field(min_length=2, max_length=120)
     direction: Literal["inflow", "outflow"]
+    appearance: str = Field(default="customer-sales", min_length=2, max_length=60)
     occurrences_per_month: int = Field(default=1, ge=1, le=31)
+
+    @model_validator(mode="after")
+    def validate_appearance(self):
+        allowed = {
+            "inflow": {"customer-sales", "business-sales", "day-to-day-expenses", "personal-expenses"},
+            "outflow": {"business-restocking", "business-expenses", "purchase", "day-to-day-expenses", "personal-expenses"},
+        }
+        if self.appearance not in allowed[self.direction]:
+            raise ValueError("Choose a transaction type that is available for the selected flow.")
+        return self
 
 
 class MonthlyEndingBalance(BaseModel):
@@ -60,7 +71,7 @@ class StatementRequest(BaseModel):
     inflow_ending_balance: float | None = Field(default=None, ge=0, multiple_of=0.01)
     outflow_ending_balance: float | None = Field(default=None, ge=0, multiple_of=0.01)
     use_scraped_prices: bool = False
-    price_categories: list[str] = Field(default_factory=lambda: ["building", "electrical", "market"])
+    price_categories: list[str] = Field(default_factory=list)
     price_rules: list[PriceRule] = Field(default_factory=list)
     monthly_ending_balances: list[MonthlyEndingBalance] = Field(default_factory=list)
     inflow_rules: list[FlowRule] = Field(default_factory=lambda: [
@@ -83,6 +94,9 @@ class StatementRequest(BaseModel):
         for year, month in months:
             if not (self.start_date.year, self.start_date.month) <= (year, month) <= (self.end_date.year, self.end_date.month):
                 raise ValueError("Each monthly ending balance must be within the statement dates.")
+        price_rule_keys = [(rule.description.strip().lower(), rule.direction) for rule in self.price_rules]
+        if len(set(price_rule_keys)) != len(price_rule_keys):
+            raise ValueError("Add a price category only once for each flow. Edit its monthly count instead of adding it again.")
         return self
 
 

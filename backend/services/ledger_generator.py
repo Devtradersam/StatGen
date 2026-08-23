@@ -3,7 +3,6 @@ from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 
 from services.price_engine import PriceEngine
-from scraper.prices import custom_category
 
 
 NAMES = {
@@ -21,7 +20,11 @@ class LedgerGenerator:
         self.request = request
         self.random = random.Random(request.seed)
         self.sequence = self.random.randint(10000, 30000)
-        self.price_engine = PriceEngine(db_session) if getattr(request, "use_scraped_prices", False) else None
+        # Price-rule schedules always need one persistent catalog instance so
+        # products can be cycled without repetition. The flag only controls
+        # whether automatic filler transactions use catalog prices.
+        self.price_engine = PriceEngine(db_session)
+        self._scheduled_dates_used = set()
 
     def generate(self):
         return self._generate_scheduled()
@@ -47,7 +50,13 @@ class LedgerGenerator:
                 rows.extend(event_rows)
                 generated_rows += len(event_rows)
 
-        if self.request.salary_enabled:
+        # A manually configured Salary rule is the customer's supplied salary
+        # entry. Do not also invent the optional default salary.
+        has_configured_salary = any(
+            rule.narration.strip().lower().startswith("salary")
+            for rule in self.request.inflow_rules
+        )
+        if self.request.salary_enabled and not has_configured_salary:
             for salary_date in self._salary_dates():
                 event_rows = self._event(salary_date, "credit", True)
                 rows.extend(event_rows)
@@ -135,12 +144,12 @@ class LedgerGenerator:
         return self._scheduled_dates(schedule)
 
     def _price_event(self, transaction_date, direction, rule):
-        engine = self.price_engine or PriceEngine(None)
-        category = custom_category(rule.description)
+        engine = self.price_engine
+        category = rule.description
         if direction == "credit":
-            narration, amount = engine.get_sale_narration(category, self._name, rule.description)
+            narration, amount = engine.get_sale_narration(category, self._name, rule.description, getattr(rule, "appearance", "customer-sales"))
         else:
-            narration, amount = engine.get_restock_narration(category, rule.description)
+            narration, amount = engine.get_restock_narration(category, rule.description, getattr(rule, "appearance", "business-restocking"))
         generated_rule = SimpleNamespace(narration=narration, amount=amount)
         return self._event(transaction_date, direction, False, generated_rule)
 
@@ -217,32 +226,50 @@ class LedgerGenerator:
             rule = rule or self.random.choice(self.request.inflow_rules if direction == "credit" else self.request.outflow_rules)
             narration = rule.narration.replace("{name}", self._name())
             amount = rule.amount if hasattr(rule, "amount") else self._amount(rule.minimum, rule.maximum)
-            prefix = "MCR" if direction == "credit" else "TRF"
+            prefix = "SAL" if narration.strip().lower().startswith("salary") else ("MCR" if direction == "credit" else "TRF")
 
         primary = self._row(transaction_date, narration, prefix, amount if direction == "debit" else 0, amount if direction == "credit" else 0)
         batch = [primary]
         narration_key = narration.strip().lower()
+        is_salary_entry = is_salary or narration_key.startswith("salary")
         is_ft_from = narration_key.startswith("ft from")
         is_ft_to = narration_key.startswith("ft to")
         is_ft_transfer = is_ft_from or is_ft_to
 
         # Salary credits and named Ft-from transfers receive the standard
         # stamp-duty and SMS lines when those options are enabled.
-        if self.request.stamp_duty_enabled and (is_salary or is_ft_from) and amount >= 10000:
+        if self.request.stamp_duty_enabled and (is_salary_entry or is_ft_from) and amount >= 10000:
             batch.append(self._charge(transaction_date, primary["reference"], "Stamp Duty Charge", 50, "SDC", "SYSTEM"))
-        if self.request.sms_enabled and (is_salary or is_ft_transfer):
+        if self.request.sms_enabled and (is_salary_entry or is_ft_transfer):
             batch.append(self._charge(transaction_date, primary["reference"], f"Charges On SMS Alert For : {primary['reference']}", 5, "SMS", "SMS"))
         if getattr(self.request, "transfer_charge_enabled", False) and is_ft_to:
             batch.append(self._charge(transaction_date, primary["reference"], "Transfer Charge", 10, "TRC", "SYSTEM"))
         return batch
 
     def _automatic_rule(self, direction):
-        if self.price_engine:
-            categories = getattr(self.request, "price_categories", None) or ["building", "electrical", "market"]
+        if getattr(self.request, "use_scraped_prices", False):
+            scheduled_categories = {
+                rule.description.strip().lower()
+                for rule in getattr(self.request, "price_rules", [])
+                if (rule.direction == "inflow") == (direction == "credit")
+            }
+            categories = [
+                category["key"] for category in self.price_engine.categories()
+                if category["key"] not in scheduled_categories
+            ]
+            if not categories:
+                return self._standard_automatic_rule(direction)
             category = self.random.choice(categories)
-            narration = self.price_engine.get_narration_in(category, self._name) if direction == "credit" else self.price_engine.get_narration_out(category, self._name)
-            # Let price engine rules keep their generated amounts
-            return SimpleNamespace(narration=narration, minimum=5000, maximum=20000)
+            product = self.price_engine.get_product(category)
+            if direction == "credit":
+                narration = f"Ft from {self._name()} - Payment for {product['product_name']}"
+            else:
+                narration = f"Ft to {product['business_name']} {product['location']} - Restocking {product['product_name']}"
+            amount = product["price"]
+            return SimpleNamespace(narration=narration, amount=amount, minimum=amount, maximum=amount)
+        return self._standard_automatic_rule(direction)
+
+    def _standard_automatic_rule(self, direction):
         # Automatic rules should pick random amounts unless a fixed amount is
         # explicitly provided in a rule. Provide sensible min/max defaults.
         return SimpleNamespace(
@@ -262,16 +289,16 @@ class LedgerGenerator:
             # use the maximum as a conservative estimate for charge decisions.
             amount = getattr(rule, "maximum", getattr(rule, "minimum", 0))
         count = 1
-        if self.request.stamp_duty_enabled and narration.startswith("ft from") and amount >= 10_000:
+        if self.request.stamp_duty_enabled and (narration.startswith("salary") or narration.startswith("ft from")) and amount >= 10_000:
             count += 1
-        if self.request.sms_enabled and (narration.startswith("ft from") or narration.startswith("ft to")):
+        if self.request.sms_enabled and (narration.startswith("salary") or narration.startswith("ft from") or narration.startswith("ft to")):
             count += 1
         if getattr(self.request, "transfer_charge_enabled", False) and narration.startswith("ft to"):
             count += 1
         return count
 
     def _scheduled_dates(self, rule):
-        """Return evenly spaced calendar days for every selected calendar month."""
+        """Return varied, evenly distributed dates for every selected month."""
         dates = []
         year, month = self.request.start_date.year, self.request.start_date.month
         while (year, month) <= (self.request.end_date.year, self.request.end_date.month):
@@ -286,9 +313,20 @@ class LedgerGenerator:
                 if hasattr(self, '_available_days'):
                     available_days = [d for d in self._available_days if start <= d <= end]
                 if available_days:
-                    for occurrence in range(rule.occurrences_per_month):
-                        index = ((occurrence + 1) * (len(available_days) + 1) // (rule.occurrences_per_month + 1)) - 1
-                        dates.append(available_days[max(0, index)])
+                    # Honour the exact count, including a value larger than
+                    # the number of business days (multiple transactions may
+                    # then share a day, but no requested entry is dropped).
+                    occurrence_count = rule.occurrences_per_month
+                    for occurrence in range(occurrence_count):
+                        lower = occurrence * len(available_days) // occurrence_count
+                        upper = (occurrence + 1) * len(available_days) // occurrence_count
+                        start_index = min(lower, len(available_days) - 1)
+                        end_index = min(max(start_index + 1, upper), len(available_days))
+                        candidates = available_days[start_index:end_index]
+                        unused = [candidate for candidate in candidates if candidate not in self._scheduled_dates_used]
+                        chosen = self.random.choice(unused or candidates)
+                        self._scheduled_dates_used.add(chosen)
+                        dates.append(chosen)
             month += 1
             if month == 13:
                 year, month = year + 1, 1
@@ -296,47 +334,13 @@ class LedgerGenerator:
 
 
     def _enforce_max_gap(self, rows):
-        """Guarantee no two consecutive transaction dates exceed max_date_gap.
+        """Keep the generated schedule intact.
 
-        After all scheduled, salary and automatic rows are merged and sorted,
-        index-based picking or scheduled rule collisions may still leave gaps.
-        This pass inserts lightweight filler credit rows to close every gap.
+        The date pool is already gap-constrained.  Adding filler rows here
+        made a one-per-month choice turn into several transactions and could
+        exceed the exact total the customer selected.
         """
-        import calendar as _cal
-        max_gap = getattr(self.request, "max_date_gap", 4)
-
-        changed = True
-        while changed:
-            changed = False
-            # Collect unique primary dates in order
-            primary_dates = sorted(set(
-                date.fromisoformat(r["transaction_date"])
-                for r in rows
-                if r.get("record_level") == "PRIMARY"
-            ))
-            for i in range(1, len(primary_dates)):
-                gap = (primary_dates[i] - primary_dates[i - 1]).days
-                if gap > max_gap:
-                    # Insert a filler on the next business day after previous
-                    filler_date = primary_dates[i - 1] + timedelta(days=min(max_gap, gap // 2))
-                    while filler_date.weekday() > 4:
-                        filler_date += timedelta(days=1)
-                    if filler_date >= primary_dates[i]:
-                        continue  # safety — skip if we overshot
-                    # Create a small anonymous credit row
-                    narr = f"Ft from {self._name()}"
-                    amount = self._amount(5000, 15000)
-                    filler_row = self._row(filler_date, narr, "MCR", 0, amount)
-                    rows.append(filler_row)
-                    if self.request.sms_enabled:
-                        rows.append(self._charge(
-                            filler_date, filler_row["reference"],
-                            f"Charges On SMS Alert For : {filler_row['reference']}",
-                            5, "SMS", "SMS"
-                        ))
-                    changed = True
-            if changed:
-                self._sort_rows(rows)
+        return
 
     @staticmethod
     def _sort_rows(rows):
@@ -494,23 +498,16 @@ class LedgerGenerator:
     def _salary_dates(self):
         dates = []
         year, month = self.request.start_date.year, self.request.start_date.month
-        available_days = getattr(self, '_available_days', None)
         while (year, month) <= (self.request.end_date.year, self.request.end_date.month):
-            candidate = None
             try:
                 desired = date(year, month, self.request.salary_day)
             except ValueError:
                 # invalid salary day for short month; skip
                 desired = None
             if desired and self.request.start_date <= desired <= self.request.end_date:
-                if available_days:
-                    # choose the available calendar day in this month closest to desired
-                    month_days = [d for d in available_days if d.year == year and d.month == month]
-                    if month_days:
-                        candidate = min(month_days, key=lambda d: abs((d - desired).days))
-                if not candidate:
-                    candidate = desired
-                dates.append(candidate)
+                # Use the exact day selected by the customer instead of the
+                # nearest automatic transaction date.
+                dates.append(desired)
             month += 1
             if month == 13:
                 year, month = year + 1, 1

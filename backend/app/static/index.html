@@ -110,37 +110,24 @@
         <div class="section-heading">
           <div>
             <h2>Price data</h2>
-            <p id="price-status">Checking saved marketplace prices…</p>
-          </div><button id="refresh-prices" class="small" type="button">↻ Refresh prices</button>
+          </div>
         </div>
-        <p class="section-help">Enter an item you sell or restock (for example, <code>electronics</code>). Refresh
-          searches marketplaces for it; the product and price are then used in the narration. Inflow records a sale;
-          outflow records a restock.</p>
         <div class="price-rule-editor">
-          <label>Item to search<input id="price-description" placeholder="e.g. electronics, phone accessories"
-              maxlength="120"></label>
+          <label>Price category<select id="price-description" aria-label="Price category">
+              <option value="">Loading categories…</option>
+            </select></label>
           <label>Appear as<select id="price-direction">
               <option value="inflow">Inflow — sale to customer</option>
               <option value="outflow">Outflow — restocking</option>
             </select></label>
+          <label id="price-appearance-control" hidden>Transaction type<select id="price-appearance" aria-label="Transaction type"></select></label>
           <label>Times each month<input id="price-occurrences" type="number" min="1" max="31" value="1"></label>
           <button id="add-price-rule" class="small" type="button">+ Add item</button>
         </div>
         <div id="price-rules" class="price-rules" aria-live="polite"></div>
-        <label class="toggle"><input name="use_scraped_prices" type="checkbox"><span>Use saved prices in the remaining
+        <label class="toggle"><input name="use_scraped_prices" type="checkbox"><span>Use curated prices in the
+            remaining
             automatic transaction narrations</span></label>
-        <div class="price-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Category</th>
-                <th>Product count</th>
-                <th>Sample products</th>
-              </tr>
-            </thead>
-            <tbody id="price-categories"></tbody>
-          </table>
-        </div>
       </section>
 
       <section>
