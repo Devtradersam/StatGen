@@ -33,7 +33,7 @@ class LedgerGenerator:
         """Generate the exact user-configured money-in and money-out schedule."""
         rows = []
         generated_rows = 0
-        # Generate a single master list of calendar days spaced at most four
+        # Generate a single master list of calendar days spaced at most three
         # days apart. Weekends are valid transaction dates.
         self._available_days = self._dates()
         for direction, rules in (("credit", self.request.inflow_rules), ("debit", self.request.outflow_rules)):
@@ -234,16 +234,14 @@ class LedgerGenerator:
         narration_key = narration.strip().lower()
         is_salary_entry = is_salary or narration_key.startswith("salary")
         is_ft_from = narration_key.startswith("ft from")
-        is_ft_to = narration_key.startswith("ft to")
-        is_ft_transfer = is_ft_from or is_ft_to
 
-        # Salary credits and named Ft-from transfers receive the standard
-        # stamp-duty and SMS lines when those options are enabled.
+        # Salary credits and named Ft-from transfers receive stamp duty when
+        # that option is enabled.
         if self.request.stamp_duty_enabled and (is_salary_entry or is_ft_from) and amount >= 10000:
             batch.append(self._charge(transaction_date, primary["reference"], "Stamp Duty Charge", 50, "SDC", "SYSTEM"))
-        if self.request.sms_enabled and (is_salary_entry or is_ft_transfer):
+        if self.request.sms_enabled and direction in {"credit", "debit"}:
             batch.append(self._charge(transaction_date, primary["reference"], f"Charges On SMS Alert For : {primary['reference']}", 5, "SMS", "SMS"))
-        if getattr(self.request, "transfer_charge_enabled", False) and is_ft_to:
+        if getattr(self.request, "transfer_charge_enabled", False) and direction == "debit":
             batch.append(self._charge(transaction_date, primary["reference"], "Transfer Charge", 10, "TRC", "SYSTEM"))
         return batch
 
@@ -292,9 +290,9 @@ class LedgerGenerator:
         count = 1
         if self.request.stamp_duty_enabled and (narration.startswith("salary") or narration.startswith("ft from")) and amount >= 10_000:
             count += 1
-        if self.request.sms_enabled and (narration.startswith("salary") or narration.startswith("ft from") or narration.startswith("ft to")):
+        if self.request.sms_enabled and direction in {"credit", "debit"}:
             count += 1
-        if getattr(self.request, "transfer_charge_enabled", False) and narration.startswith("ft to"):
+        if getattr(self.request, "transfer_charge_enabled", False) and direction == "debit":
             count += 1
         return count
 
@@ -409,7 +407,7 @@ class LedgerGenerator:
         4. No weekends ever appear
         """
         import calendar as _cal
-        max_gap = getattr(self.request, "max_date_gap", 4)
+        max_gap = getattr(self.request, "max_date_gap", 3)
         start_date = self.request.start_date
         end_date   = self.request.end_date
 

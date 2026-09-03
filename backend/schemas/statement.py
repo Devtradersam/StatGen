@@ -55,7 +55,7 @@ class StatementRequest(BaseModel):
     start_date: date
     end_date: date
     total_rows: int = Field(default=180, ge=1, le=1000)
-    max_date_gap: Literal[4] = 4
+    max_date_gap: Literal[3] = 3
     salary_day: int = Field(default=25, ge=1, le=28)
     inflow_count: int = Field(default=0, ge=0, le=1000)
     outflow_count: int = Field(default=0, ge=0, le=1000)

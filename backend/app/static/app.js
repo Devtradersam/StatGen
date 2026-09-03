@@ -216,8 +216,8 @@ function rowCost(narration, amount, direction) {
   const isSalary = text.startsWith("salary");
   let count = 1;
   if (form.elements.stamp_duty_enabled.checked && (isSalary || text.startsWith("ft from")) && amount >= 10000) count += 1;
-  if (form.elements.sms_enabled.checked && (isSalary || text.startsWith("ft from") || text.startsWith("ft to"))) count += 1;
-  if (form.elements.transfer_charge_enabled.checked && text.startsWith("ft to")) count += 1;
+  if (form.elements.sms_enabled.checked && (direction === "inflow" || direction === "outflow")) count += 1;
+  if (form.elements.transfer_charge_enabled.checked && direction === "outflow") count += 1;
   return count;
 }
 
